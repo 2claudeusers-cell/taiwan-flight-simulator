@@ -93,7 +93,7 @@ function glowTexture() {
 /** Navigation or strobe light. */
 export function lamp(color: string, size: number, x: number, y: number, z: number): Sprite {
   const s = new Sprite(new SpriteMaterial({
-    map: glowTexture(), color: new Color(color), blending: AdditiveBlending, transparent: true, depthWrite: false,
+    map: glowTexture(), color: new Color(color), blending: AdditiveBlending, transparent: true, depthWrite: false, fog: false,
   }));
   s.scale.setScalar(size);
   s.position.set(x, y, z);

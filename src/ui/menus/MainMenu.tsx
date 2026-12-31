@@ -1,11 +1,13 @@
 import type { ReactNode } from 'react';
-import { QUALITY, SKY } from '../../config/settings';
-import type { FlightSettings, QualityId, SkyId } from '../../config/settings';
+import { QUALITY } from '../../config/settings';
+import type { FlightSettings, QualityId } from '../../config/settings';
 import { AIRCRAFT } from '../../game/aircraft/config';
 import type { AircraftId } from '../../game/aircraft/config';
 import { AIRPORTS } from '../../game/airport/airports';
 import type { AirportId } from '../../game/airport/airports';
 import { KEY_HELP } from '../../game/controls/Controls';
+import { WEATHER, sunTimes, visibilityText } from '../../game/weather/weather';
+import type { WeatherId } from '../../game/weather/weather';
 import { Hangar } from './Hangar';
 
 interface Props {
@@ -18,7 +20,16 @@ const Field = ({ label, children }: { label: string; children: ReactNode }) => (
   <label className="field"><span>{label}</span>{children}</label>
 );
 
-const clock = (h: number) => `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
+function clock(h: number) {
+  const m = Math.round(h * 60);
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+}
+
+/** Quick picks; dawn and dusk follow today's real sun. */
+function timePresets(): [string, number][] {
+  const { rise, set } = sunTimes(new Date());
+  return [['日出', rise + 0.2], ['正午', 12], ['日落', set - 0.25], ['夜晚', 21]];
+}
 
 export function MainMenu({ settings: s, onChange, onStart }: Props) {
   const set = (patch: Partial<FlightSettings>) => onChange({ ...s, ...patch });
@@ -87,9 +98,20 @@ export function MainMenu({ settings: s, onChange, onStart }: Props) {
         <Field label={`當地時間　${clock(s.hour)}`}>
           <input type="range" min={0} max={23.75} step={0.25} value={s.hour} onChange={(e) => set({ hour: Number(e.target.value) })} />
         </Field>
-        <Field label="雲量">
-          <select value={s.sky} onChange={(e) => set({ sky: e.target.value as SkyId })}>
-            {Object.entries(SKY).map(([id, v]) => <option key={id} value={id}>{v.label}</option>)}
+        <div className="quick" role="group" aria-label="快速選擇時間">
+          {timePresets().map(([label, hour]) => (
+            <button key={label} aria-pressed={Math.abs(s.hour - hour) < 0.05} onClick={() => set({ hour })}>{label}</button>
+          ))}
+        </div>
+        <Field label="天氣">
+          <select
+            value={s.weather}
+            onChange={(e) => {
+              const weather = e.target.value as WeatherId;
+              set({ weather, windKt: WEATHER[weather].windKt });
+            }}
+          >
+            {Object.entries(WEATHER).map(([id, w]) => <option key={id} value={id}>{w.label}（能見度 {visibilityText(w)}）</option>)}
           </select>
         </Field>
         <Field label={`風　${String(s.windFromDeg).padStart(3, '0')}° / ${s.windKt} 節`}>

@@ -1,12 +1,13 @@
 import {
-  ACESFilmicToneMapping, BackSide, Color, DirectionalLight, Mesh, PCFShadowMap, PMREMGenerator, PerspectiveCamera,
-  PlaneGeometry, PointLight, Scene, ShaderMaterial, ShadowMaterial, SphereGeometry, Vector3, WebGLRenderer,
+  ACESFilmicToneMapping, BackSide, Color, DirectionalLight, FogExp2, Mesh, PCFShadowMap, PMREMGenerator, PerspectiveCamera,
+  PlaneGeometry, PointLight, Scene, SRGBColorSpace, ShaderMaterial, ShadowMaterial, SphereGeometry, Vector3, WebGLRenderer,
 } from 'three';
 import type { WebGLRenderTarget } from 'three';
 import type { AircraftModel } from '../game/aircraft/models/types';
 import type { Quat } from '../game/physics/math';
 import { clamp, smoothstep } from '../game/physics/math';
 import type { Enu } from '../geospatial/cesium/World';
+import { Rain } from './Rain';
 
 /**
  * Transparent Three.js canvas above the globe. It holds the aircraft and its shadow.
@@ -17,6 +18,8 @@ export class AircraftLayer {
   readonly renderer: WebGLRenderer;
   readonly camera = new PerspectiveCamera(50, 1, 0.3, 4000);
   private readonly scene = new Scene();
+  private readonly fog = new FogExp2(0xffffff, 0);
+  readonly rain = new Rain();
   private readonly sunLight = new DirectionalLight('#ffffff', 3);
   /** Dim cabin light at night. Always in the scene, so switching views does not recompile shaders. */
   private readonly cabinLight = new PointLight('#ffc98f', 0, 3, 2);
@@ -26,6 +29,7 @@ export class AircraftLayer {
   private readonly skyMaterial: ShaderMaterial;
   private environment: WebGLRenderTarget | null = null;
   private environmentSun = new Vector3(9, 9, 9);
+  private environmentDirect = 1;
   private model: AircraftModel | null = null;
   private size = 20;
   private scale = 1;
@@ -42,7 +46,8 @@ export class AircraftLayer {
     this.sunLight.castShadow = true;
     this.sunLight.shadow.bias = -0.0004;
     this.sunLight.shadow.normalBias = 0.03;
-    this.scene.add(this.sunLight, this.sunLight.target, this.cabinLight);
+    this.scene.add(this.sunLight, this.sunLight.target, this.cabinLight, this.rain.object);
+    this.scene.fog = this.fog;
 
     this.shadowPlane = new Mesh(new PlaneGeometry(1, 1), new ShadowMaterial({ opacity: 0.5, depthWrite: false }));
     this.shadowPlane.rotation.x = -Math.PI / 2;
@@ -120,8 +125,17 @@ export class AircraftLayer {
     this.scale = scale;
   }
 
-  /** `sun` is east/north/up; `agl` is the height of the aircraft origin above ground (m). */
-  setSun(sun: Enu, agl: number) {
+  /** Haze between the camera and the aircraft: display colour and extinction (1/m). */
+  setHaze(colour: [number, number, number], density: number) {
+    this.fog.color.setRGB(...colour, SRGBColorSpace);
+    this.fog.density = density;
+  }
+
+  /**
+   * `sun` is east/north/up; `agl` is the height of the aircraft origin above ground (m).
+   * `direct` is the share of sunlight that gets through cloud and fog.
+   */
+  setSun(sun: Enu, agl: number, direct = 1) {
     const dir = new Vector3(sun[0], sun[2], -sun[1]);
     const day = smoothstep(-0.1, 0.18, dir.y);
     const warm = 1 - smoothstep(0.02, 0.4, dir.y);
@@ -130,7 +144,7 @@ export class AircraftLayer {
     if (lit.y < 0.03) lit.y = 0.03;
     lit.normalize();
     this.sunLight.color.setRGB(1, 1 - 0.42 * warm, 1 - 0.72 * warm);
-    this.sunLight.intensity = 0.22 + 3.2 * smoothstep(-0.04, 0.22, dir.y);
+    this.sunLight.intensity = 0.22 + 3.2 * smoothstep(-0.04, 0.22, dir.y) * (0.04 + 0.96 * direct);
 
     this.cabinLight.intensity = this.inside ? 0.45 * (1 - day) : 0;
     this.cabinLight.position.copy(this.camera.position).addScaledVector(this.camera.up, 0.3);
@@ -147,10 +161,11 @@ export class AircraftLayer {
     this.shadowPlane.position.y += 0.04;
     this.shadowPlane.scale.setScalar(this.size * 6);
     // Fades with height, as haze and distance soften real shadows.
-    this.shadowPlane.material.opacity = 0.62 * smoothstep(0.02, 0.2, dir.y) * (1 - smoothstep(150, 900, agl));
+    this.shadowPlane.material.opacity = 0.62 * direct * smoothstep(0.02, 0.2, dir.y) * (1 - smoothstep(150, 900, agl));
     this.shadowPlane.visible = !this.inside && this.renderer.shadowMap.enabled && this.shadowPlane.material.opacity > 0.01;
 
-    if (dir.distanceTo(this.environmentSun) < 0.02) return;
+    if (dir.distanceTo(this.environmentSun) < 0.02 && Math.abs(direct - this.environmentDirect) < 0.08) return;
+    this.environmentDirect = direct;
     this.environmentSun.copy(dir);
     const u = this.skyMaterial.uniforms;
     const mix = (name: string, dayColour: string, nightColour: string, gain: number) =>
@@ -159,7 +174,11 @@ export class AircraftLayer {
     mix('horizon', '#cfe2f2', '#141d38', 1.15);
     mix('ground', '#5d6a55', '#05070a', 0.55);
     (u.horizon.value as Color).lerp(new Color('#ff9a55'), warm * day * 0.7);
-    (u.glow.value as Color).set('#ffd9a0').multiplyScalar(2.2 * day);
+    // Below cloud the light is grey and comes from everywhere.
+    const cloudLight = new Color('#a9b1b8').multiplyScalar(0.03 + 0.82 * day);
+    (u.zenith.value as Color).lerp(cloudLight, 1 - direct);
+    (u.horizon.value as Color).lerp(cloudLight, 1 - direct);
+    (u.glow.value as Color).set('#ffd9a0').multiplyScalar(2.2 * day * direct);
     (u.sun.value as Vector3).copy(dir);
     const next = this.pmrem.fromScene(this.skyScene, 0.01);
     this.scene.environment = next.texture;
@@ -201,6 +220,7 @@ export class AircraftLayer {
 
   destroy() {
     if (this.model) this.disposeModel(this.model);
+    this.rain.dispose();
     this.environment?.dispose();
     this.pmrem.dispose();
     this.renderer.dispose();

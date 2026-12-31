@@ -100,6 +100,8 @@ export class FlightModel {
     pitch: 0, roll: 0, yaw: 0, throttle: 0, flapDetent: 0, gearDown: true, spoilers: false, brake: 0,
   };
   wind: Wind = { from: 0, speed: 0, turbulence: 0 };
+  /** Tyre grip relative to a dry runway; lower when wet. */
+  grip = 1;
   assistEnabled = true;
   onGround = false;
   crashed: string | null = null;
@@ -361,12 +363,12 @@ export class FlightModel {
     const cx = Math.cos(dir), cy = Math.sin(dir);
     const vLong = velNed[0] * cx + velNed[1] * cy;
     const vLat = -velNed[0] * cy + velNed[1] * cx;
-    const muLong = 0.018 + (p.brake ? 0.42 * this.input.brake : 0);
+    const muLong = 0.018 + (p.brake ? 0.42 * this.grip * this.input.brake : 0);
     // Friction saturates; the linear range near zero speed avoids chatter.
     let fLong = -muLong * n * clamp(vLong / 0.3, -1, 1);
-    let fLat = -0.75 * n * clamp(vLat / Math.max(0.4, 0.08 * Math.abs(vLong)), -1, 1);
+    let fLat = -0.75 * this.grip * n * clamp(vLat / Math.max(0.4, 0.08 * Math.abs(vLong)), -1, 1);
     const total = Math.hypot(fLong, fLat);
-    const max = 0.8 * n;
+    const max = 0.8 * this.grip * n;
     if (total > max) {
       fLong *= max / total;
       fLat *= max / total;

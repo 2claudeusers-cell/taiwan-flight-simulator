@@ -1,5 +1,5 @@
 import {
-  Cartesian2, Cartesian3, CesiumWidget, CloudCollection, Color, Credit, ImageryLayer, Ion, JulianDate, Matrix3, Matrix4,
+  Cartesian3, CesiumWidget, Color, Credit, ImageryLayer, Ion, JulianDate, Matrix3, Matrix4,
   NearFarScalar, PerspectiveFrustum, PointPrimitiveCollection, Rectangle, Simon1994PlanetaryPositions,
   TileMapServiceImageryProvider, Transforms, UrlTemplateImageryProvider, buildModuleUrl,
 } from 'cesium';
@@ -7,14 +7,17 @@ import 'cesium/Build/Cesium/Widgets/widgets.css';
 import type { Quality } from '../../config/settings';
 import { AIRPORTS, offsetPosition } from '../../game/airport/airports';
 import { DEG, clamp, smoothstep } from '../../game/physics/math';
+import { WEATHER, sunlight } from '../../game/weather/weather';
+import type { Weather } from '../../game/weather/weather';
 import { createRunwayImagery } from '../imagery/RunwayImagery';
 import { TerrainSource } from '../terrain/TerrainSource';
+import { Atmosphere, CLOUD_PERIOD } from './Atmosphere';
 
 /** Offsets and directions in metres, east / north / up. */
 export type Enu = [number, number, number];
 
-const CLOUD_CELL = 7000;
-const CLOUD_RADIUS = 5;
+const EARTH_RADIUS = 6371000;
+const COS_LAT = Math.cos(24 * DEG);
 
 /** Owns the globe: terrain, imagery, runways, sky, sun and clouds. */
 export class World {
@@ -22,14 +25,16 @@ export class World {
   readonly widget: CesiumWidget;
   /** Sun direction in the local east/north/up frame. */
   sun: Enu = [0, 0, 1];
-  private readonly clouds: CloudCollection;
+  readonly atmosphere: Atmosphere;
+  weather: Weather = WEATHER.clear;
   private readonly lights: PointPrimitiveCollection;
   private readonly frame = new Matrix4();
   private readonly rotation = new Matrix3();
-  private coverage = 0;
-  private cloudDetail = 1;
-  private cloudCell = '';
   private daylight = 1;
+  /** Cloud velocity and how far the clouds have drifted: east, north. */
+  private wind = [0, 0];
+  private drift = [0, 0];
+  private place = { lat: 0, lon: 0, alt: 0 };
 
   constructor(container: HTMLElement, credits: HTMLElement) {
     // No Cesium ion services are used, so no account token is needed.
@@ -66,7 +71,7 @@ export class World {
       this.widget.imageryLayers.addImageryProvider(createRunwayImagery(airport));
     }
 
-    this.clouds = scene.primitives.add(new CloudCollection({ noiseDetail: 16 }));
+    this.atmosphere = new Atmosphere(scene);
     this.lights = scene.primitives.add(new PointPrimitiveCollection());
     this.addRunwayLights();
   }
@@ -109,8 +114,7 @@ export class World {
     scene.msaaSamples = q.msaa;
     scene.highDynamicRange = q.hdr;
     if (scene.skyAtmosphere) scene.skyAtmosphere.perFragmentAtmosphere = q.hdr;
-    this.cloudDetail = q.cloudDetail;
-    this.cloudCell = '';
+    this.atmosphere.setQuality(q.cloudSteps, q.cloudScale);
   }
 
   /** Render resolution relative to CSS pixels. */
@@ -125,9 +129,11 @@ export class World {
     JulianDate.fromDate(new Date(midnight + hour * 3600e3), this.widget.clock.currentTime);
   }
 
-  setCoverage(coverage: number) {
-    this.coverage = coverage;
-    this.cloudCell = '';
+  /** Wind direction in radians (blowing from) and speed in m/s; clouds drift with it. */
+  setWeather(weather: Weather, windFrom: number, windSpeed: number) {
+    this.weather = weather;
+    this.atmosphere.setWeather(weather);
+    this.wind = [-Math.sin(windFrom) * windSpeed, -Math.cos(windFrom) * windSpeed];
   }
 
   /** Moves the local frame to the aircraft and updates everything that depends on it. */
@@ -143,50 +149,10 @@ export class World {
     Cartesian3.normalize(sun, sun);
     const local = Matrix3.multiplyByVector(Matrix3.transpose(this.rotation, new Matrix3()), sun, new Cartesian3());
     this.sun = [local.x, local.y, local.z];
-    this.lights.show = local.z < Math.sin(6 * DEG);
+    this.lights.show = local.z < Math.sin(6 * DEG) || this.weather.visibility < 8000;
 
-    this.updateClouds(lat, lon);
-  }
-
-  /** Clouds come from a fixed world grid, so they stay put while the player flies past. */
-  private updateClouds(lat: number, lon: number) {
-    const metres = 6371000;
-    const cosLat = Math.cos(24 * DEG);
-    const cx = Math.floor((lon * cosLat * metres) / CLOUD_CELL);
-    const cy = Math.floor((lat * metres) / CLOUD_CELL);
-    const cell = `${cx}/${cy}`;
-    if (cell === this.cloudCell) return;
-    this.cloudCell = cell;
-    this.clouds.removeAll();
-    if (this.coverage === 0) return;
-    for (let i = -CLOUD_RADIUS; i <= CLOUD_RADIUS; i++) {
-      for (let j = -CLOUD_RADIUS; j <= CLOUD_RADIUS; j++) {
-        let seed = ((cx + i) * 73856093) ^ ((cy + j) * 19349663);
-        const rnd = () => {
-          seed = Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) + 0x9e3779b9;
-          return ((seed ^ (seed >>> 13)) >>> 0) / 4294967296;
-        };
-        rnd();
-        if (rnd() > this.coverage) continue;
-        const puffs = Math.max(1, Math.round((2 + rnd() * 3) * this.cloudDetail));
-        const x0 = cx + i + rnd(), y0 = cy + j + rnd();
-        const base = 1500 + rnd() * 500;
-        for (let k = 0; k < puffs; k++) {
-          const size = 1100 + rnd() * 1500;
-          this.clouds.add({
-            position: Cartesian3.fromRadians(
-              ((x0 + (rnd() - 0.5) * 0.3) * CLOUD_CELL) / (metres * cosLat),
-              ((y0 + (rnd() - 0.5) * 0.3) * CLOUD_CELL) / metres,
-              base + size * 0.15,
-            ),
-            scale: new Cartesian2(size * 1.6, size * 0.7),
-            maximumSize: new Cartesian3(20 + rnd() * 8, 11 + rnd() * 5, 12 + rnd() * 6),
-            slice: 0.35 + rnd() * 0.2,
-            brightness: this.daylight,
-          });
-        }
-      }
-    }
+    this.place = { lat, lon, alt };
+    for (const i of [0, 1]) this.drift[i] = (this.drift[i] + this.wind[i] * dt) % CLOUD_PERIOD;
   }
 
   /** Places the camera using offsets from the aircraft in the local frame. */
@@ -203,14 +169,21 @@ export class World {
     frustum.fov = aspect > 1 ? 2 * Math.atan(Math.tan(verticalFov / 2) * aspect) : verticalFov;
     frustum.aspectRatio = aspect;
     frustum.near = near;
+    // The cloud pattern is fixed to the ground (plus wind drift), whatever the local frame does.
+    const { lat, lon, alt } = this.place;
+    this.atmosphere.update(
+      this.sun, lon * COS_LAT * EARTH_RADIUS + offset[0] - this.drift[0], lat * EARTH_RADIUS + offset[1] - this.drift[1], alt + offset[2],
+      direction, up, Math.tan(verticalFov / 2) * aspect, Math.tan(verticalFov / 2),
+    );
   }
 
   render() {
     // Cesium only shades day and night at planet scale, so scenery needs its own twilight.
-    const daylight = 0.1 + 0.9 * smoothstep(-0.15, 0.15, this.sun[2]);
+    // Under a closed deck the ground also loses the direct sun.
+    const gloom = 0.55 + 0.45 * sunlight(this.weather, this.place.alt);
+    const daylight = (0.1 + 0.9 * smoothstep(-0.15, 0.15, this.sun[2])) * gloom;
     if (Math.abs(this.daylight - daylight) > 0.005) {
       this.daylight = daylight;
-      for (let i = 0; i < this.clouds.length; i++) this.clouds.get(i).brightness = daylight;
       const layers = this.widget.imageryLayers;
       for (let i = 0; i < layers.length; i++) layers.get(i).brightness = daylight;
     }

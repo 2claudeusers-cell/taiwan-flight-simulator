@@ -179,3 +179,9 @@ button { cursor: pointer; }
 }
 
 [hidden] { display: none !important; }
+
+.quick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.quick button { padding: 7px 0; font-size: 14px; color: var(--text); background: #14232a; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+.quick button:hover { background: #1c313a; }
+.quick button[aria-pressed='true'] { border-color: var(--amber); }
+.hud-top span { white-space: nowrap; }

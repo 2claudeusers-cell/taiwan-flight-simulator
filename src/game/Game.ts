@@ -1,4 +1,4 @@
-import { QUALITY, SKY } from '../config/settings';
+import { QUALITY } from '../config/settings';
 import type { FlightSettings } from '../config/settings';
 import { World } from '../geospatial/cesium/World';
 import { AircraftLayer } from '../rendering/AircraftLayer';
@@ -17,6 +17,8 @@ import type { Command } from './controls/Controls';
 import { navigate } from './navigation/navigation';
 import { FlightModel } from './physics/FlightModel';
 import type { FlightData } from './physics/FlightModel';
+import { WEATHER, extinction, gustiness, inDeck, sunlight } from './weather/weather';
+import type { Weather } from './weather/weather';
 import { DEG, MS_TO_KT, clamp, eulerFromQuat, smoothstep } from './physics/math';
 
 export type Phase = 'loading' | 'flying' | 'paused' | 'crashed';
@@ -43,6 +45,7 @@ export class Game {
   /** Latest flight data; replaced once per rendered frame. */
   data!: FlightData;
   cfg!: AircraftConfig;
+  weather!: Weather;
   /** Called after each frame; the HUD draws from here. */
   onFrame: ((game: Game) => void) | null = null;
 
@@ -83,7 +86,8 @@ export class Game {
     this.cfg = AIRCRAFT[settings.aircraft];
     const quality = QUALITY[settings.quality];
     this.world.applyQuality(quality);
-    this.world.setCoverage(SKY[settings.sky].coverage);
+    this.weather = WEATHER[settings.weather] ?? WEATHER.few;
+    this.world.setWeather(this.weather, settings.windFromDeg * DEG, settings.windKt / MS_TO_KT);
     this.pacer.setRange(quality.minScale, Math.min(quality.maxScale, Math.max(1, window.devicePixelRatio)));
     this.layer.setShadowMap(quality.shadowMap);
     this.applyResolution();
@@ -109,7 +113,8 @@ export class Game {
     const { flight, cfg } = this;
     const runway = AIRPORTS[s.airport].runways[s.runway];
     const start = takeoffPosition(runway, s.end);
-    flight.wind = { from: s.windFromDeg * DEG, speed: s.windKt / MS_TO_KT, turbulence: s.windKt * 0.04 };
+    flight.wind = { from: s.windFromDeg * DEG, speed: s.windKt / MS_TO_KT, turbulence: 0 };
+    flight.grip = this.weather.grip;
     const airborne = s.start === 'air';
     Object.assign(flight.input, {
       pitch: 0, roll: 0, yaw: 0, brake: 0, spoilers: false,
@@ -214,6 +219,7 @@ export class Game {
     const flying = this.status.phase === 'flying';
     if (flying) {
       this.controls!.update(dt);
+      flight.wind.turbulence = gustiness(this.weather, flight.alt, this.settings.windKt);
       flight.update(dt);
       this.clock += dt;
       if (Math.hypot(flight.lat - this.primed.lat, flight.lon - this.primed.lon) > 0.0004) {
@@ -250,7 +256,16 @@ export class Game {
     layer.camera.lookAt(
       pose.offset[0] + pose.direction[0], pose.offset[2] + pose.direction[2], -pose.offset[1] - pose.direction[1],
     );
-    layer.setSun(world.sun, place.alt - world.terrain.heightAt(place.lat, place.lon));
+    layer.setSun(world.sun, place.alt - world.terrain.heightAt(place.lat, place.lon), sunlight(this.weather, place.alt));
+    const { hazeColour } = world.atmosphere;
+    // Inside a cloud deck only about 200 m are visible.
+    layer.setHaze(hazeColour, extinction(this.weather, place.alt) + 0.012 * inDeck(this.weather, place.alt));
+    const [vn, ve, vd] = flight.velocityNed;
+    const { from, speed } = flight.wind;
+    const belowCloud = 1 - smoothstep(this.weather.base, this.weather.base + 300, place.alt);
+    layer.rain.update(
+      this.weather.rain * belowCloud, [-Math.sin(from) * speed - ve, vd, Math.cos(from) * speed + vn], hazeColour, layer.camera, moving,
+    );
     layer.resize();
     layer.render();
 

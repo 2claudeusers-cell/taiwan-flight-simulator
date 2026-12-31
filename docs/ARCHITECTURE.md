@@ -73,15 +73,29 @@ npm run preview
 
 **幀節奏：** GPU 滿載時，更新螢幕貼圖必須等佇列中的畫面全部完成，造成卡頓。因此上一幀還沒畫完時不送出新的一幀（`AircraftLayer.busy`），客機每幀最多更新一個螢幕。
 
+## 天氣
+
+`src/game/weather/weather.ts` 定義七種天氣，是畫面與物理共用的唯一來源。日出、日落時間依當天日期計算。
+
+| 影響 | 做法 |
+| --- | --- |
+| 體積雲 | `Atmosphere.ts` 以 Cesium 後製階段沿視線取樣 3D 雜訊，解析度為畫面的 40% 至 70%（依畫質）。雲固定在地面座標上，隨風飄移，並在地面投下影子 |
+| 霧與霾 | 密度隨高度遞減，沿視線精確積分，因此可以爬升飛出霧層 |
+| 雨 | `Rain.ts` 在鏡頭周圍繪製雨絲，方向由飛機速度和風決定；雲底以上沒有雨 |
+| 光線 | 陰天雲層下方失去直射陽光，飛出雲頂後恢復 |
+| 飛行 | 風、亂流（封閉雲層內更強）、濕跑道抓地力 |
+
+簡化：分散的雲塊內部沒有額外亂流；飛機在 Three.js 層，所以不會被遠處的雲遮住；沒有雷電、積冰、擋風玻璃水滴。雲的模式每 435 公里重複一次。
+
 ## 目錄
 
 ```
 src/app            頁面切換
 src/config         畫質與飛行設定
-src/game           主迴圈、aircraft（含 cockpit）、physics、camera、controls、airport、navigation
+src/game           主迴圈、aircraft（含 cockpit）、physics、camera、controls、airport、navigation、weather
 src/geospatial     cesium、terrain、imagery
 src/rendering      Three.js 圖層、造型工具、材質、動態解析度
 src/ui             menus、hud
 src/tests          自動測試
-scripts            test-pilot.js：在瀏覽器中以鍵盤事件自動試飛
+scripts            test-pilot.js：在瀏覽器中以鍵盤事件自動試飛；show-weather.js：切換天氣供檢查
 ```

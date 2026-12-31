@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AircraftConfig } from '../../game/aircraft/config';
+import { visibilityText } from '../../game/weather/weather';
 import { KEY_HELP } from '../../game/controls/Controls';
 import type { Game, GameStatus } from '../../game/Game';
 import type { FlightData } from '../../game/physics/FlightModel';
@@ -74,6 +75,7 @@ export function Hud({ game, status }: { game: Game; status: GameStatus }) {
       <div className="hud-top">
         <span>{cfg.name}</span>
         <span>{status.camera}</span>
+        <span>{game.weather.label} · 能見度 {visibilityText(game.weather)}</span>
         <span className={status.assist ? 'on' : 'off'}>飛行輔助 {status.assist ? '開' : '關'}</span>
         <span className="num">{perf}</span>
         <span>H 操作說明</span>
