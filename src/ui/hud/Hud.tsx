@@ -4,6 +4,7 @@ import { visibilityText } from '../../game/weather/weather';
 import { KEY_HELP } from '../../game/controls/Controls';
 import type { Game, GameStatus } from '../../game/Game';
 import type { FlightData } from '../../game/physics/FlightModel';
+import { MissionPanel, missionHint } from './MissionPanel';
 import { PFD_HEIGHT, PFD_WIDTH, drawPfd } from './drawPfd';
 
 function Gauge({ label, value, text }: { label: string; value: number; text: string }) {
@@ -83,7 +84,7 @@ export function Hud({ game, status }: { game: Game; status: GameStatus }) {
   const { cfg } = game;
   const jet = cfg.engine.kind === 'jet';
   const warn = warning(data, cfg);
-  const tip = status.phase === 'flying' && !warn && !status.help ? game.taxiHint() ?? hint(data, cfg) : null;
+  const tip = status.phase === 'flying' && !warn && !status.help ? (game.run && missionHint(game.run, data, cfg)) ?? game.taxiHint() ?? hint(data, cfg) : null;
   const gearText = data.gear > 0.99 ? '放下' : data.gear < 0.01 ? '收起' : '運作中';
 
   return (
@@ -99,6 +100,7 @@ export function Hud({ game, status }: { game: Game; status: GameStatus }) {
       {status.offline && <div className="notice">地形資料無法載入，目前以簡化地面飛行。請檢查網路連線。</div>}
       {warn && <div className="warning" role="alert">{warn}</div>}
       {tip && <div className="tip">{tip}</div>}
+      {game.run && !status.result && <MissionPanel run={game.run} data={data} />}
       <canvas ref={canvas} className="pfd" hidden={status.inside} aria-label="主飛行顯示器" />
       <div className="systems" hidden={status.inside}>
         <Gauge label="油門" value={data.throttle} text={`${Math.round(data.throttle * 100)}%`} />

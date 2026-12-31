@@ -18,6 +18,7 @@ import { AirportBuildings } from './AirportBuildings';
 import { AirportLights } from './AirportLights';
 import { Atmosphere, CLOUD_PERIOD } from './Atmosphere';
 import { CityBuildings } from './CityBuildings';
+import { MissionGates } from './MissionGates';
 
 /** Offsets and directions in metres, east / north / up. */
 export type Enu = [number, number, number];
@@ -35,6 +36,7 @@ export class World {
   /** Sun direction in the local east/north/up frame. */
   sun: Enu = [0, 0, 1];
   readonly atmosphere: Atmosphere;
+  readonly gates: MissionGates;
   weather: Weather = WEATHER.clear;
   private readonly lights: AirportLights;
   private readonly buildings: AirportBuildings;
@@ -93,6 +95,7 @@ export class World {
     this.buildings = new AirportBuildings(scene);
     this.cityBuildings = new CityBuildings(scene, this.city);
     this.lights = new AirportLights(scene);
+    this.gates = new MissionGates(scene);
   }
 
   applyQuality(q: Quality) {

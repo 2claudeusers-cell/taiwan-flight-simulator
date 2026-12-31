@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { RefObject } from 'react';
 
 /** Arrow that says more settings follow below; gone once the end of the list has been in view. */
-export function ScrollHint({ list, end }: { list: RefObject<HTMLElement | null>; end: RefObject<HTMLElement | null> }) {
+export function ScrollHint({ list, end, what }: { list: RefObject<HTMLElement | null>; end: RefObject<HTMLElement | null>; what: string }) {
   const [more, setMore] = useState(false);
 
   useEffect(() => {
@@ -21,7 +21,7 @@ export function ScrollHint({ list, end }: { list: RefObject<HTMLElement | null>;
 
   return (
     <div className="more" hidden={!more}>
-      <button type="button" onClick={scroll}>下面還有設定 <i aria-hidden="true">↓</i></button>
+      <button type="button" onClick={scroll}>下面還有{what} <i aria-hidden="true">↓</i></button>
     </div>
   );
 }

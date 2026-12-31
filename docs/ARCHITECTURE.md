@@ -114,12 +114,21 @@ npm run preview
 
 簡化：分散的雲塊內部沒有額外亂流；飛機在 Three.js 層，所以不會被遠處的雲遮住；沒有雷電、積冰、擋風玻璃水滴。雲的模式每 435 公里重複一次。
 
+## 飛行任務
+
+- `src/game/missions/missions.ts` 定義任務：飛機、起點、天氣、光圈與降落跑道。`flightFor()` 把任務轉成一般飛行設定；自由飛行的設定不會被覆蓋。
+- `MissionRun` 每幀讀取 `FlightData`，依序判定光圈、觸地、彈跳與停住，不依賴畫面，可單獨測試。
+- 評分共 100 分：落地力道 40、中心線 25、觸地位置 20、平穩 15。85 分以上三顆星，60 分以上兩顆星。
+- 光圈由 `MissionGates.ts` 畫在 Cesium 場景中，會被山和建物正確遮住。HUD 和駕駛艙導航讀取同一份指引。
+- 最佳成績只存在瀏覽器的 `localStorage`（`tfs-best`）。
+- `src/tests/pilot.ts` 是測試用的自動駕駛，會用玩家的操控輸入飛完每個任務；它不在正式版中。
+
 ## 目錄
 
 ```
 src/app            頁面切換
 src/config         畫質與飛行設定
-src/game           主迴圈、aircraft（含 cockpit）、physics、camera、controls、airport、navigation、weather
+src/game           主迴圈、aircraft（含 cockpit）、physics、camera、controls、airport、navigation、missions、weather
 src/geospatial     cesium、terrain、imagery
 src/rendering      Three.js 圖層、造型工具、材質、動態解析度
 src/ui             menus、hud

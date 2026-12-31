@@ -8,9 +8,11 @@ import { AIRPORTS } from '../../game/airport/airports';
 import type { AirportId } from '../../game/airport/airports';
 import { LAYOUTS } from '../../game/airport/layouts';
 import { KEY_HELP } from '../../game/controls/Controls';
+import { MISSIONS, missionById } from '../../game/missions/missions';
 import { WEATHER, sunTimes, visibilityText } from '../../game/weather/weather';
 import type { WeatherId } from '../../game/weather/weather';
 import { Hangar } from './Hangar';
+import { MissionList } from './MissionList';
 import { ScrollHint } from './ScrollHint';
 
 interface Props {
@@ -36,7 +38,10 @@ function timePresets(): [string, number][] {
 
 export function MainMenu({ settings: s, onChange, onStart }: Props) {
   const set = (patch: Partial<FlightSettings>) => onChange({ ...s, ...patch });
-  const cfg = AIRCRAFT[s.aircraft];
+  const mission = missionById(s.mission);
+  // A mission brings its own aircraft; the pilot's choice for free flight stays as it was.
+  const aircraft = mission?.aircraft ?? s.aircraft;
+  const cfg = AIRCRAFT[aircraft];
   const options = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLParagraphElement>(null);
   const specs: [string, string][] = [
@@ -51,19 +56,19 @@ export function MainMenu({ settings: s, onChange, onStart }: Props) {
       <section className="stage">
         <header>
           <h1>Taiwan Flight Simulator</h1>
-          <p>在真實的臺灣地形上自由飛行</p>
+          <p>在真實的臺灣地形上飛行</p>
         </header>
-        <h2 id="pick-aircraft">選擇飛機</h2>
+        <h2 id="pick-aircraft">{mission ? '這個任務使用的飛機' : '選擇飛機'}</h2>
         <div className="aircraft-picker" role="radiogroup" aria-labelledby="pick-aircraft">
-          {(Object.keys(AIRCRAFT) as AircraftId[]).map((id) => (
-            <button key={id} role="radio" aria-checked={id === s.aircraft} onClick={() => set({ aircraft: id })}>
+          {(Object.keys(AIRCRAFT) as AircraftId[]).filter((id) => !mission || id === aircraft).map((id) => (
+            <button key={id} role="radio" aria-checked={id === aircraft} disabled={!!mission} onClick={() => set({ aircraft: id })}>
               <b>{AIRCRAFT[id].name}</b>
               <span>{AIRCRAFT[id].subtitle}</span>
-              <i>{id === s.aircraft ? '✓ 已選擇' : '點選更換'}</i>
+              <i>{mission ? '任務指定' : id === aircraft ? '✓ 已選擇' : '點選更換'}</i>
             </button>
           ))}
         </div>
-        <Hangar aircraft={s.aircraft} />
+        <Hangar aircraft={aircraft} />
         <p className="blurb">{cfg.description}</p>
         <dl className="specs">
           {specs.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
@@ -72,66 +77,73 @@ export function MainMenu({ settings: s, onChange, onStart }: Props) {
 
       <section className="setup">
         <div className="options" ref={options}>
-          <h2>飛行設定</h2>
-          <Field label="機場">
-            <select value={s.airport} onChange={(e) => {
-                const airport = e.target.value as AirportId;
-                set({ airport, runway: 0, end: 0, start: s.start === 'ramp' && !LAYOUTS[airport] ? 'runway' : s.start });
-              }}>
-              {Object.values(AIRPORTS).map((a) => <option key={a.id} value={a.id}>{a.name}（{a.id}）</option>)}
-            </select>
-          </Field>
-          <Field label="跑道">
-            <select
-              value={`${s.runway}-${s.end}`}
-              onChange={(e) => {
-                const [runway, end] = e.target.value.split('-').map(Number);
-                set({ runway, end: end as 0 | 1 });
-              }}
-            >
-              {AIRPORTS[s.airport].runways.flatMap((r, i) => r.ends.map((end, j) => (
-                <option key={end.name} value={`${i}-${j}`}>{end.name}（{Math.round(r.length).toLocaleString()} m）</option>
-              )))}
-            </select>
-          </Field>
-          <Field label="起始狀態">
-            <select value={s.start} onChange={(e) => set({ start: e.target.value as FlightSettings['start'] })}>
-              <option value="runway">跑道頭起飛</option>
-              {LAYOUTS[s.airport] && <option value="ramp">停機坪，自行滑行到跑道</option>}
-              <option value="air">空中，高度約 3,000 呎</option>
-            </select>
-          </Field>
-          <Field label="導航目的地">
-            <select value={s.destination} onChange={(e) => set({ destination: e.target.value as FlightSettings['destination'] })}>
-              <option value="nearest">最近的機場</option>
-              {Object.values(AIRPORTS).map((a) => <option key={a.id} value={a.id}>{a.name}（{a.id}）</option>)}
-            </select>
-          </Field>
-          <Field label={`當地時間　${clock(s.hour)}`}>
-            <input type="range" min={0} max={23.75} step={0.25} value={s.hour} onChange={(e) => set({ hour: Number(e.target.value) })} />
-          </Field>
-          <div className="quick" role="group" aria-label="快速選擇時間">
-            {timePresets().map(([label, hour]) => (
-              <button key={label} aria-pressed={Math.abs(s.hour - hour) < 0.05} onClick={() => set({ hour })}>{label}</button>
-            ))}
+          <div className="modes" role="group" aria-label="遊戲模式">
+            <button aria-pressed={!mission} onClick={() => set({ mission: null })}>自由飛行</button>
+            <button aria-pressed={!!mission} onClick={() => set({ mission: mission?.id ?? MISSIONS[0].id })}>飛行任務</button>
           </div>
-          <Field label="天氣">
-            <select
-              value={s.weather}
-              onChange={(e) => {
-                const weather = e.target.value as WeatherId;
-                set({ weather, windKt: WEATHER[weather].windKt });
-              }}
-            >
-              {Object.entries(WEATHER).map(([id, w]) => <option key={id} value={id}>{w.label}（能見度 {visibilityText(w)}）</option>)}
-            </select>
-          </Field>
-          <Field label={`風　${String(s.windFromDeg).padStart(3, '0')}° / ${s.windKt} 節`}>
-            <div className="pair">
-              <input type="range" aria-label="風向" min={0} max={350} step={10} value={s.windFromDeg} onChange={(e) => set({ windFromDeg: Number(e.target.value) })} />
-              <input type="range" aria-label="風速" min={0} max={30} step={1} value={s.windKt} onChange={(e) => set({ windKt: Number(e.target.value) })} />
+          {mission && <MissionList value={mission.id} onChange={(id) => set({ mission: id })} />}
+          {!mission && <>
+            <h2>飛行設定</h2>
+            <Field label="機場">
+              <select value={s.airport} onChange={(e) => {
+                  const airport = e.target.value as AirportId;
+                  set({ airport, runway: 0, end: 0, start: s.start === 'ramp' && !LAYOUTS[airport] ? 'runway' : s.start });
+                }}>
+                {Object.values(AIRPORTS).map((a) => <option key={a.id} value={a.id}>{a.name}（{a.id}）</option>)}
+              </select>
+            </Field>
+            <Field label="跑道">
+              <select
+                value={`${s.runway}-${s.end}`}
+                onChange={(e) => {
+                  const [runway, end] = e.target.value.split('-').map(Number);
+                  set({ runway, end: end as 0 | 1 });
+                }}
+              >
+                {AIRPORTS[s.airport].runways.flatMap((r, i) => r.ends.map((end, j) => (
+                  <option key={end.name} value={`${i}-${j}`}>{end.name}（{Math.round(r.length).toLocaleString()} m）</option>
+                )))}
+              </select>
+            </Field>
+            <Field label="起始狀態">
+              <select value={s.start} onChange={(e) => set({ start: e.target.value as FlightSettings['start'] })}>
+                <option value="runway">跑道頭起飛</option>
+                {LAYOUTS[s.airport] && <option value="ramp">停機坪，自行滑行到跑道</option>}
+                <option value="air">空中，高度約 3,000 呎</option>
+              </select>
+            </Field>
+            <Field label="導航目的地">
+              <select value={s.destination} onChange={(e) => set({ destination: e.target.value as FlightSettings['destination'] })}>
+                <option value="nearest">最近的機場</option>
+                {Object.values(AIRPORTS).map((a) => <option key={a.id} value={a.id}>{a.name}（{a.id}）</option>)}
+              </select>
+            </Field>
+            <Field label={`當地時間　${clock(s.hour)}`}>
+              <input type="range" min={0} max={23.75} step={0.25} value={s.hour} onChange={(e) => set({ hour: Number(e.target.value) })} />
+            </Field>
+            <div className="quick" role="group" aria-label="快速選擇時間">
+              {timePresets().map(([label, hour]) => (
+                <button key={label} aria-pressed={Math.abs(s.hour - hour) < 0.05} onClick={() => set({ hour })}>{label}</button>
+              ))}
             </div>
-          </Field>
+            <Field label="天氣">
+              <select
+                value={s.weather}
+                onChange={(e) => {
+                  const weather = e.target.value as WeatherId;
+                  set({ weather, windKt: WEATHER[weather].windKt });
+                }}
+              >
+                {Object.entries(WEATHER).map(([id, w]) => <option key={id} value={id}>{w.label}（能見度 {visibilityText(w)}）</option>)}
+              </select>
+            </Field>
+            <Field label={`風　${String(s.windFromDeg).padStart(3, '0')}° / ${s.windKt} 節`}>
+              <div className="pair">
+                <input type="range" aria-label="風向" min={0} max={350} step={10} value={s.windFromDeg} onChange={(e) => set({ windFromDeg: Number(e.target.value) })} />
+                <input type="range" aria-label="風速" min={0} max={30} step={1} value={s.windKt} onChange={(e) => set({ windKt: Number(e.target.value) })} />
+              </div>
+            </Field>
+          </>}
           <Field label="畫質">
             <select value={s.quality} onChange={(e) => set({ quality: e.target.value as QualityId })}>
               {Object.entries(QUALITY).map(([id, q]) => <option key={id} value={id}>{q.label}</option>)}
@@ -146,8 +158,8 @@ export function MainMenu({ settings: s, onChange, onStart }: Props) {
           <p className="legal" ref={end}>娛樂用途，不可用於真實飛行訓練或導航。</p>
         </div>
         <div className="launch">
-          <ScrollHint list={options} end={end} />
-          <button className="start" onClick={onStart}>開始飛行</button>
+          <ScrollHint list={options} end={end} what={mission ? '任務' : '設定'} />
+          <button className="start" onClick={onStart}>{mission ? '開始任務' : '開始飛行'}</button>
         </div>
       </section>
     </main>

@@ -25,6 +25,8 @@ export function airportCentre({ runways }: Airport) {
 
 export interface NavInfo {
   airport: Airport;
+  /** Airport code, or the name of a mission waypoint. */
+  label: string;
   lat: number;
   lon: number;
   distanceNm: number;
@@ -33,14 +35,24 @@ export interface NavInfo {
   minutes: number | null;
 }
 
+const minutesTo = (nm: number, kt: number) => (kt > 20 ? (nm / kt) * 60 : null);
+
+/** Guidance to a mission waypoint near an airport. */
+export function navigateTo(
+  lat: number, lon: number, groundSpeedKt: number, target: { name: string; lat: number; lon: number }, airport: AirportId,
+): NavInfo {
+  const r = route(lat, lon, target.lat, target.lon);
+  return { airport: AIRPORTS[airport], label: target.name, lat: target.lat, lon: target.lon, ...r, minutes: minutesTo(r.distanceNm, groundSpeedKt) };
+}
+
 export function navigate(lat: number, lon: number, groundSpeedKt: number, destination: AirportId | 'nearest'): NavInfo {
   const candidates = destination === 'nearest' ? Object.values(AIRPORTS) : [AIRPORTS[destination]];
   let best: NavInfo | null = null;
   for (const airport of candidates) {
     const centre = airportCentre(airport);
     const r = route(lat, lon, centre.lat, centre.lon);
-    if (!best || r.distanceNm < best.distanceNm) best = { airport, ...centre, ...r, minutes: null };
+    if (!best || r.distanceNm < best.distanceNm) best = { airport, label: airport.id, ...centre, ...r, minutes: null };
   }
-  best!.minutes = groundSpeedKt > 20 ? (best!.distanceNm / groundSpeedKt) * 60 : null;
+  best!.minutes = minutesTo(best!.distanceNm, groundSpeedKt);
   return best!;
 }

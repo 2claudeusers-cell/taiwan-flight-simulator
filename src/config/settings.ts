@@ -1,5 +1,6 @@
 import type { AircraftId } from '../game/aircraft/config';
 import type { AirportId } from '../game/airport/airports';
+import type { MissionId } from '../game/missions/missions';
 import type { WeatherId } from '../game/weather/weather';
 
 export type QualityId = 'low' | 'medium' | 'high' | 'ultra';
@@ -44,6 +45,8 @@ export interface FlightSettings {
   windFromDeg: number;
   windKt: number;
   quality: QualityId;
+  /** Chosen mission, or null for free flight. */
+  mission: MissionId | null;
 }
 
 export const DEFAULT_SETTINGS: FlightSettings = {
@@ -58,4 +61,5 @@ export const DEFAULT_SETTINGS: FlightSettings = {
   windFromDeg: 90,
   windKt: 5,
   quality: 'high',
+  mission: null,
 };

@@ -16,14 +16,19 @@ import { CAMERA_LABEL, CameraRig } from './camera/CameraRig';
 import type { CameraSubject } from './camera/CameraRig';
 import { Controls } from './controls/Controls';
 import type { Command } from './controls/Controls';
-import { navigate } from './navigation/navigation';
+import { recordScore } from './missions/best';
+import { MissionRun } from './missions/MissionRun';
+import type { MissionResult } from './missions/MissionRun';
+import { flightFor, gateHeading, missionById } from './missions/missions';
+import { missionSpawn } from './missions/spawn';
+import { navigate, navigateTo } from './navigation/navigation';
 import { FlightModel } from './physics/FlightModel';
 import type { FlightData } from './physics/FlightModel';
 import { WEATHER, extinction, gustiness, inDeck, sunlight } from './weather/weather';
 import type { Weather } from './weather/weather';
 import { DEG, MS_TO_KT, clamp, eulerFromQuat, smoothstep } from './physics/math';
 
-export type Phase = 'loading' | 'flying' | 'paused' | 'crashed';
+export type Phase = 'loading' | 'flying' | 'paused' | 'crashed' | 'finished';
 
 export interface GameStatus {
   phase: Phase;
@@ -34,6 +39,9 @@ export interface GameStatus {
   inside: boolean;
   help: boolean;
   offline: boolean;
+  /** Outcome of the mission once it is decided. */
+  result: MissionResult | null;
+  record: boolean;
 }
 
 const MODELS: Record<AircraftId, () => AircraftModel> = { swallow: createSwallow, strait200: createStrait200 };
@@ -48,10 +56,12 @@ export class Game {
   data!: FlightData;
   cfg!: AircraftConfig;
   weather!: Weather;
+  /** Current mission attempt; null in free flight. */
+  run: MissionRun | null = null;
   /** Called after each frame; the HUD draws from here. */
   onFrame: ((game: Game) => void) | null = null;
 
-  status: GameStatus = { phase: 'loading', progress: '', assist: true, camera: CAMERA_LABEL.chase, inside: false, help: false, offline: false };
+  status: GameStatus = { phase: 'loading', progress: '', assist: true, camera: CAMERA_LABEL.chase, inside: false, help: false, offline: false, result: null, record: false };
   private readonly listeners = new Set<() => void>();
   private settings!: FlightSettings;
   private model!: AircraftModel;
@@ -85,7 +95,8 @@ export class Game {
     this.listeners.forEach((fn) => fn());
   }
 
-  start(settings: FlightSettings) {
+  start(chosen: FlightSettings) {
+    const settings = flightFor(chosen);
     this.settings = settings;
     this.cfg = AIRCRAFT[settings.aircraft];
     const quality = QUALITY[settings.quality];
@@ -139,6 +150,10 @@ export class Game {
     } else {
       flight.spawn({ ...start, alt: start.elevation + FlightModel.restHeight(cfg), speed: 0 });
     }
+    const mission = missionById(s.mission);
+    this.run = mission && new MissionRun(mission);
+    if (mission) missionSpawn(flight, mission);
+    this.world.gates.set(mission ? mission.gates.map((g, i) => ({ ...g, heading: gateHeading(mission, i) })) : []);
     this.data = flight.data();
     this.camera.reset(start.heading);
     this.world.setTime(s.hour);
@@ -149,7 +164,21 @@ export class Game {
     this.loadStarted = performance.now();
     this.controls!.enabled = false;
     this.applyView();
-    this.setStatus({ phase: 'loading', progress: '載入臺灣地形與影像', assist: flight.assistEnabled });
+    this.setStatus({ phase: 'loading', progress: '載入臺灣地形與影像', assist: flight.assistEnabled, result: null, record: false });
+  }
+
+  /** Follows the mission; ends the flight when it is decided. */
+  private updateMission(run: MissionRun, dt: number) {
+    const { gate } = run;
+    run.update(this.data, dt);
+    if (run.gate !== gate) this.world.gates.setCurrent(run.gate);
+    const { result } = run;
+    if (!result) return;
+    this.controls!.enabled = false;
+    this.setStatus({
+      phase: this.flight.crashed ? 'crashed' : 'finished', result,
+      record: result.success && recordScore(run.mission.id, result.score),
+    });
   }
 
   private applyView() {
@@ -265,6 +294,7 @@ export class Game {
       }
     }
     this.data = flight.data();
+    if (flying && this.run) this.updateMission(this.run, dt);
 
     const moving = flying ? dt : 0;
     const place = flight.renderPose();
@@ -275,10 +305,12 @@ export class Game {
 
     this.model.animate(this.data, flight.surfaces, moving, this.clock);
     if (this.cockpit.root.visible) {
-      const { data } = this;
+      const { data, run } = this;
       this.cockpit.update({
         data, surfaces: flight.surfaces, dt, ground: world.terrain.mapHeightAt,
-        nav: navigate(data.lat, data.lon, data.groundSpeedKt, this.settings.destination),
+        nav: run
+          ? navigateTo(data.lat, data.lon, data.groundSpeedKt, run.guidance(data), run.mission.land.airport)
+          : navigate(data.lat, data.lon, data.groundSpeedKt, this.settings.destination),
         night: 1 - smoothstep(-0.1, 0.12, world.sun[2]),
       });
     }

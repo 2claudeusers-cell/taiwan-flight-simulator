@@ -2,9 +2,13 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { FlightSettings } from '../config/settings';
 import { Game } from '../game/Game';
 import { Hud } from '../ui/hud/Hud';
+import { ResultCard } from '../ui/hud/MissionPanel';
+
+const HEADING = { paused: '已暫停', crashed: '飛機墜毀', finished: '任務失敗' };
 
 function Overlay({ game, onExit }: { game: Game; onExit: () => void }) {
   const status = useSyncExternalStore(game.subscribe, game.getStatus);
+  const { phase, result } = status;
   return (
     <>
       {status.phase !== 'loading' && <Hud game={game} status={status} />}
@@ -14,12 +18,12 @@ function Overlay({ game, onExit }: { game: Game; onExit: () => void }) {
           <p>{status.progress}</p>
         </div>
       )}
-      {(status.phase === 'paused' || status.phase === 'crashed') && (
+      {(phase === 'paused' || phase === 'crashed' || phase === 'finished') && (
         <div className="dialog" role="dialog" aria-modal="true">
-          <h2>{status.phase === 'paused' ? '已暫停' : '飛機墜毀'}</h2>
-          {status.phase === 'crashed' && <p>{game.flight.crashed}</p>}
-          {status.phase === 'paused' && <button autoFocus onClick={() => game.resume()}>繼續飛行</button>}
-          <button autoFocus={status.phase === 'crashed'} onClick={() => game.restart()}>重新開始</button>
+          <h2>{result?.success ? '任務完成' : HEADING[phase]}</h2>
+          {result ? <ResultCard result={result} record={status.record} /> : phase === 'crashed' && <p>{game.flight.crashed}</p>}
+          {phase === 'paused' && <button autoFocus onClick={() => game.resume()}>繼續飛行</button>}
+          <button autoFocus={phase !== 'paused'} onClick={() => game.restart()}>{game.run ? '再試一次' : '重新開始'}</button>
           <button onClick={onExit}>回到主選單</button>
         </div>
       )}

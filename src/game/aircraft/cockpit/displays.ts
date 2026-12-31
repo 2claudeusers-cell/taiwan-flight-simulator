@@ -165,7 +165,7 @@ class MovingMap {
       ctx.save();
       ctx.translate(x, y);
       ctx.rotate(d.headingDeg * DEG);
-      label(ctx, airport.id, 0, -14, 15, airport.id === nav.airport.id ? MAGENTA : CYAN, 'center');
+      label(ctx, airport.id, 0, -14, 15, airport.id === nav.label ? MAGENTA : CYAN, 'center');
       ctx.restore();
     }
     ctx.restore();
@@ -218,7 +218,7 @@ export function gpsDisplay(width: number): Display {
     label(ctx, `${range} NM`, 8, H - 14, 14);
     ctx.fillStyle = '#10222b';
     ctx.fillRect(0, 0, W, 34);
-    label(ctx, nav.airport.id, 10, 18, 21, MAGENTA);
+    label(ctx, nav.label, 10, 18, 21, MAGENTA);
     label(ctx, `${nav.distanceNm.toFixed(1)} NM`, W - 10, 18, 21, WHITE, 'right');
     const rows: [string, string][] = [
       ['方位', degrees(nav.bearingDeg)],
@@ -301,7 +301,7 @@ export function navigationDisplay(width: number): Display {
     label(ctx, degrees(d.headingDeg), cx, 18, 18, WHITE, 'center');
     label(ctx, `GS ${d.groundSpeedKt.toFixed(0)}`, 8, 15, 16);
     label(ctx, `TAS ${d.tasKt.toFixed(0)}`, 8, 35, 16);
-    label(ctx, nav.airport.id, S - 8, 15, 17, MAGENTA, 'right');
+    label(ctx, nav.label, S - 8, 15, 17, MAGENTA, 'right');
     label(ctx, `${nav.distanceNm.toFixed(1)} NM`, S - 8, 35, 16, WHITE, 'right');
     label(ctx, minutes(nav.minutes), S - 8, 55, 16, WHITE, 'right');
     ctx.save();
