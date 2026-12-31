@@ -28,6 +28,8 @@ export interface Airport {
   id: AirportId;
   name: string;
   city: string;
+  /** The official orthophoto is pixelated here because the airfield has military use. */
+  imageryMasked?: boolean;
   runways: Runway[];
 }
 
@@ -53,7 +55,7 @@ function runway(airport: AirportId, widthFt: number, a: EndData, b: EndData): Ru
 /** Runway geometry from OurAirports (public domain); see docs/DATA_SOURCES.md. */
 export const AIRPORTS: Record<AirportId, Airport> = {
   RCSS: {
-    id: 'RCSS', name: '臺北松山機場', city: '臺北',
+    id: 'RCSS', name: '臺北松山機場', city: '臺北', imageryMasked: true,
     runways: [runway('RCSS', 197, ['10', 25.0699005, 121.5400009, 13, 0], ['28', 25.0690994, 121.5660019, 14, 0])],
   },
   RCTP: {
@@ -64,7 +66,7 @@ export const AIRPORTS: Record<AirportId, Airport> = {
     ],
   },
   RCMQ: {
-    id: 'RCMQ', name: '臺中清泉崗機場', city: '臺中',
+    id: 'RCMQ', name: '臺中清泉崗機場', city: '臺中', imageryMasked: true,
     runways: [runway('RCMQ', 148, ['18', 24.2814999, 120.6200027, 653, 0], ['36', 24.2485008, 120.6220016, 663, 0])],
   },
   RCKH: {

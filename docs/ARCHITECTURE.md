@@ -1,0 +1,73 @@
+# 架構
+
+## 執行方式
+
+```powershell
+npm install
+npm run dev        # http://localhost:5173
+npm test
+npm run build      # 輸出到 dist/，可放在任何靜態主機
+npm run preview
+```
+
+`dev` 和 `build` 會先執行 `scripts/copy-cesium.mjs`，把 Cesium 執行時需要的檔案複製到 `public/cesium`。
+
+## 一幀的流程
+
+`Game.tick(dt)` 是唯一的主迴圈：
+
+1. `Controls` 把按鍵轉成平滑的桿量。
+2. `FlightModel` 以固定 1/120 秒步進，與 FPS 無關。
+3. `renderPose()` 外推不足一步的時間，避免景物抖動。
+4. `CameraRig` 算出鏡頭（以飛機為原點，單位公尺）。
+5. `World`（CesiumJS）繪製地球。
+6. `AircraftLayer`（Three.js）用同一個鏡頭繪製飛機。
+7. HUD 讀取同一份 `FlightData`。
+
+## CesiumJS 與 Three.js 整合
+
+兩張畫布疊放：下層是 Cesium，上層是背景透明的 Three.js。
+
+| 問題 | 做法 |
+| --- | --- |
+| 精度 | Three.js 以飛機為原點，數值永遠很小。只有 Cesium 使用地心座標 |
+| 座標 | 機體（前、右、下）和 NED 都以 `(x, y, z) → (y, -z, -x)` 轉成 Three.js 軸向 |
+| 相機 | 每幀由同一個姿態同時設定兩邊。Cesium 的視角以長邊計算，因此先換算 |
+| 順序 | 先 Cesium，後 Three.js。飛機永遠在最上層 |
+| 影子 | Three.js 在飛機下方的地面高度放一片只接收陰影的平面 |
+| 跑道 | 以圖磚方式貼在 Cesium 地表，因此沒有深度衝突 |
+
+**已知限制：** 兩張畫布不共用深度，所以山或建築擋在鏡頭與飛機之間時，飛機仍會顯示在前面。加入 3D 建築時需要處理，選項是讓鏡頭避開障礙物，或把飛機改由 Cesium 繪製。
+
+## 地形
+
+`TerrainSource` 是畫面與物理共用的唯一高程來源，所以輪子接觸的地面就是玩家看到的地面。每張來源圖磚供 16 張 Cesium 圖磚使用，減少請求。跑道附近會整平到公布的標高。
+
+高度以海平面為準，並直接當作橢球高使用。整個場景一致偏移約 20 公尺，不影響飛行。
+
+## 飛行動力學
+
+`src/game/physics` 不依賴畫面，可在 Node 中測試。
+
+- 六自由度剛體；升力、阻力、側力與三軸力矩使用無因次係數。
+- 失速：線性升力平滑過渡到平板模型。
+- ISA 大氣、地面效應、高速波阻、襟翼、起落架、減速板、風切與亂流。
+- 起落架為彈簧阻尼加摩擦力。
+- `FlightAssist` 只移動舵面，不直接改變姿態，因此仍受空氣動力限制。按 T 可關閉。
+
+簡化：忽略慣性積、螺旋槳扭力與滑流、單發失效、重心變化與地球自轉。
+
+目前沒有安裝 Rapier。起落架屬於飛行模型的一部分；Rapier 會在有建築碰撞需求時加入。
+
+## 目錄
+
+```
+src/app            頁面切換
+src/config         畫質與飛行設定
+src/game           主迴圈、aircraft、physics、camera、controls、airport
+src/geospatial     cesium、terrain、imagery
+src/rendering      Three.js 圖層、造型工具、材質、動態解析度
+src/ui             menus、hud
+src/tests          自動測試
+scripts            test-pilot.js：在瀏覽器中以鍵盤事件自動試飛
+```

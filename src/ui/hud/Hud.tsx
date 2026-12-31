@@ -66,7 +66,7 @@ export function Hud({ game, status }: { game: Game; status: GameStatus }) {
   const { cfg } = game;
   const jet = cfg.engine.kind === 'jet';
   const warn = warning(data, cfg);
-  const tip = status.phase === 'flying' && !warn ? hint(data, cfg) : null;
+  const tip = status.phase === 'flying' && !warn && !status.help ? hint(data, cfg) : null;
   const gearText = data.gear > 0.99 ? '放下' : data.gear < 0.01 ? '收起' : '運作中';
 
   return (

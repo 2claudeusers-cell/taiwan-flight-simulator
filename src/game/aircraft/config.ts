@@ -132,7 +132,7 @@ const swallow: AircraftConfig = {
       { label: '20°', amount: 0.7 },
       { label: '30°', amount: 1 },
     ],
-    dCL: 0.7, dCD: 0.05, dCm: -0.04, travelTime: 6, takeoffDetent: 1,
+    dCL: 0.7, dCD: 0.042, dCm: -0.04, travelTime: 6, takeoffDetent: 1,
   },
   gear: {
     retractable: false, CD: 0, travelTime: 1,
@@ -150,7 +150,7 @@ const swallow: AircraftConfig = {
     { pos: [0, 0, -1.2] },
   ],
   spoilers: null,
-  engine: { kind: 'prop', count: 1, power: 134000, efficiency: 0.82, v0: 42, spoolTime: 0.5, idle: 0.05, fuelFlow: 0.0114, maxRpm: 2700 },
+  engine: { kind: 'prop', count: 1, power: 134000, efficiency: 0.82, v0: 32, spoolTime: 0.5, idle: 0.05, fuelFlow: 0.0114, maxRpm: 2700 },
   surfaceTime: 0.18,
   assist: { pitchRate: 10 * DEG, rollRate: 40 * DEG, maxPitch: 22 * DEG, minPitch: -25 * DEG, maxBank: 60 * DEG },
   speeds: { rotate: 55, climb: 75, cruise: 115, approach: 65, never: 163 },

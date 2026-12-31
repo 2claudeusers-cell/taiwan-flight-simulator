@@ -29,7 +29,7 @@ export class World {
   private coverage = 0;
   private cloudDetail = 1;
   private cloudCell = '';
-  private cloudBrightness = 1;
+  private daylight = 1;
 
   constructor(container: HTMLElement, credits: HTMLElement) {
     // No Cesium ion services are used, so no account token is needed.
@@ -108,6 +108,7 @@ export class World {
     scene.globe.tileCacheSize = q.tileCache;
     scene.msaaSamples = q.msaa;
     scene.highDynamicRange = q.hdr;
+    if (scene.skyAtmosphere) scene.skyAtmosphere.perFragmentAtmosphere = q.hdr;
     this.cloudDetail = q.cloudDetail;
     this.cloudCell = '';
   }
@@ -181,7 +182,7 @@ export class World {
             scale: new Cartesian2(size * 1.6, size * 0.7),
             maximumSize: new Cartesian3(20 + rnd() * 8, 11 + rnd() * 5, 12 + rnd() * 6),
             slice: 0.35 + rnd() * 0.2,
-            brightness: this.cloudBrightness,
+            brightness: this.daylight,
           });
         }
       }
@@ -205,11 +206,13 @@ export class World {
   }
 
   render() {
-    // Clouds darken with the sun.
-    const brightness = 0.08 + 0.92 * smoothstep(-0.12, 0.25, this.sun[2]);
-    if (Math.abs(this.cloudBrightness - brightness) > 0.01) {
-      this.cloudBrightness = brightness;
-      for (let i = 0; i < this.clouds.length; i++) this.clouds.get(i).brightness = brightness;
+    // Cesium only shades day and night at planet scale, so scenery needs its own twilight.
+    const daylight = 0.1 + 0.9 * smoothstep(-0.15, 0.15, this.sun[2]);
+    if (Math.abs(this.daylight - daylight) > 0.005) {
+      this.daylight = daylight;
+      for (let i = 0; i < this.clouds.length; i++) this.clouds.get(i).brightness = daylight;
+      const layers = this.widget.imageryLayers;
+      for (let i = 0; i < layers.length; i++) layers.get(i).brightness = daylight;
     }
     this.widget.resize();
     this.widget.render();

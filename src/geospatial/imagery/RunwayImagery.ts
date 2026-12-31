@@ -7,13 +7,43 @@ const TILE = 256;
 const EARTH_RADIUS = 6371000;
 const PAINT = 'rgba(238,238,232,0.94)';
 
+let grass: HTMLCanvasElement | null = null;
+function grassTexture() {
+  if (!grass) {
+    grass = document.createElement('canvas');
+    grass.width = grass.height = 128;
+    const ctx = grass.getContext('2d')!;
+    for (let i = 0; i < 128; i++) {
+      for (let j = 0; j < 128; j++) {
+        const n = Math.random() * 16;
+        ctx.fillStyle = `rgb(${82 + n},${89 + n},${64 + n * 0.7})`;
+        ctx.fillRect(i, j, 1, 1);
+      }
+    }
+  }
+  return grass;
+}
+
+/** Generic grass strip where the source imagery is pixelated. It is not real ground cover. */
+function paintGrass(ctx: CanvasRenderingContext2D, r: Runway) {
+  const pattern = ctx.createPattern(grassTexture(), 'repeat')!;
+  pattern.setTransform(new DOMMatrix().scale(0.4));
+  ctx.fillStyle = pattern;
+  // Overlapping layers soften the outer edge.
+  for (const [margin, alpha] of [[150, 0.35], [125, 0.5], [100, 0.7], [80, 1]]) {
+    ctx.globalAlpha = alpha;
+    ctx.fillRect(-margin, -r.width / 2 - margin, r.length + margin * 2, r.width + margin * 2);
+  }
+  ctx.globalAlpha = 1;
+}
+
 /** Draws one runway in metres: x along from the first end, y to the right of the centreline. */
 function paintRunway(ctx: CanvasRenderingContext2D, r: Runway, metresPerPixel: number) {
   const { length: len, width: w } = r;
   const half = w / 2;
-  ctx.fillStyle = '#5a5c5c';
+  ctx.fillStyle = '#7a7a77';
   ctx.fillRect(-60, -half - 7.5, len + 120, w + 15);
-  ctx.fillStyle = '#3c3e41';
+  ctx.fillStyle = '#5a5b5e';
   ctx.fillRect(0, -half, len, w);
   // Slab joints and rubber, visible from the ground only.
   if (metresPerPixel < 1) {
@@ -116,6 +146,7 @@ export function createRunwayImagery(airport: Airport): ImageryProvider {
       const scale = (TILE * 2 ** level) / (2 * Math.PI * EARTH_RADIUS * Math.cos(midLat));
       const s = Math.sin(r.heading) * scale, c = Math.cos(r.heading) * scale;
       ctx.setTransform(s, -c, c, s, (ox - x) * TILE, (oy - y) * TILE);
+      if (airport.imageryMasked) paintGrass(ctx, r);
       paintRunway(ctx, r, 1 / scale);
     }
     return Promise.resolve(canvas);

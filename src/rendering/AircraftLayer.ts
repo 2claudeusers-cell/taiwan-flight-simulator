@@ -117,7 +117,7 @@ export class AircraftLayer {
     if (lit.y < 0.03) lit.y = 0.03;
     lit.normalize();
     this.sunLight.color.setRGB(1, 1 - 0.42 * warm, 1 - 0.72 * warm);
-    this.sunLight.intensity = 0.04 + 3.4 * smoothstep(-0.04, 0.22, dir.y);
+    this.sunLight.intensity = 0.22 + 3.2 * smoothstep(-0.04, 0.22, dir.y);
 
     const drop = clamp(agl / lit.y, 0, 2500);
     this.sunLight.position.copy(lit).multiplyScalar(this.size * 1.5);
@@ -136,7 +136,7 @@ export class AircraftLayer {
     this.environmentSun.copy(dir);
     const u = this.skyMaterial.uniforms;
     const mix = (name: string, dayColour: string, nightColour: string, gain: number) =>
-      (u[name].value as Color).set(nightColour).lerp(new Color(dayColour), day).multiplyScalar(0.03 + gain * day);
+      (u[name].value as Color).set(nightColour).lerp(new Color(dayColour), day).multiplyScalar(0.55 + (gain - 0.55) * day);
     mix('zenith', '#3f7fd0', '#0b1430', 0.95);
     mix('horizon', '#cfe2f2', '#141d38', 1.15);
     mix('ground', '#5d6a55', '#05070a', 0.55);

@@ -133,8 +133,9 @@ export function drawPfd(ctx: CanvasRenderingContext2D, d: FlightData, cfg: Aircr
   ctx.fillStyle = AMBER;
   ctx.fillRect(-3, -3, 6, 6);
   // Slip indicator.
-  ctx.fillStyle = Math.abs(d.betaDeg) > 5 ? AMBER : WHITE;
-  ctx.fillRect(-9 - d.betaDeg * 3, 84, 18, 6);
+  const slip = d.onGround ? 0 : Math.max(-15, Math.min(15, d.betaDeg));
+  ctx.fillStyle = Math.abs(slip) > 5 ? AMBER : WHITE;
+  ctx.fillRect(-9 - slip * 3, 84, 18, 6);
   ctx.restore();
 
   const s = cfg.speeds;
