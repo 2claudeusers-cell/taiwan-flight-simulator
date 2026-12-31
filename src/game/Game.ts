@@ -1,3 +1,4 @@
+import { FlightSound } from '../audio/FlightSound';
 import { QUALITY } from '../config/settings';
 import type { FlightSettings } from '../config/settings';
 import { World } from '../geospatial/cesium/World';
@@ -42,6 +43,7 @@ export interface GameStatus {
   inside: boolean;
   help: boolean;
   map: boolean;
+  sound: boolean;
   offline: boolean;
   /** Outcome of the mission once it is decided. */
   result: MissionResult | null;
@@ -54,6 +56,7 @@ const LOAD_TIMEOUT = 20;
 export class Game {
   readonly world: World;
   readonly layer: AircraftLayer;
+  private readonly sound = new FlightSound();
   readonly pacer = new FramePacer(1, 1);
   flight!: FlightModel;
   /** Latest flight data; replaced once per rendered frame. */
@@ -67,7 +70,7 @@ export class Game {
   /** Called after each frame; the HUD draws from here. */
   onFrame: ((game: Game) => void) | null = null;
 
-  status: GameStatus = { phase: 'loading', progress: '', assist: true, camera: CAMERA_LABEL.chase, inside: false, help: false, map: false, offline: false, result: null, record: false };
+  status: GameStatus = { phase: 'loading', progress: '', assist: true, camera: CAMERA_LABEL.chase, inside: false, help: false, map: false, sound: true, offline: false, result: null, record: false };
   private readonly listeners = new Set<() => void>();
   private settings!: FlightSettings;
   private model!: AircraftModel;
@@ -112,6 +115,7 @@ export class Game {
     this.pacer.setRange(quality.minScale, Math.min(quality.maxScale, Math.max(1, window.devicePixelRatio)));
     this.layer.setShadowMap(quality.shadowMap);
     this.applyResolution();
+    this.sound.setVolume(this.status.sound ? settings.volume : 0);
 
     this.model = MODELS[settings.aircraft]();
     this.cockpit = this.model.createCockpit();
@@ -162,6 +166,7 @@ export class Game {
     this.world.gates.set(mission ? mission.gates.map((g, i) => ({ ...g, heading: gateHeading(mission, i) })) : []);
     this.data = flight.data();
     this.trail.clear();
+    this.sound.reset();
     this.camera.reset(start.heading);
     this.world.setTime(s.hour);
     this.groundReady = false;
@@ -206,6 +211,7 @@ export class Game {
     if (c === 'restart') this.restart();
     if (c === 'help') this.setStatus({ help: !this.status.help });
     if (c === 'map') this.toggleMap();
+    if (c === 'sound') this.toggleSound();
     if (c === 'camera') {
       this.camera.next(this.subject());
       this.applyView();
@@ -218,6 +224,12 @@ export class Game {
 
   toggleMap() {
     this.setStatus({ map: !this.status.map });
+  }
+
+  toggleSound() {
+    const sound = !this.status.sound;
+    this.sound.setVolume(sound ? this.settings.volume : 0);
+    this.setStatus({ sound });
   }
 
   /** Changes where the instruments and the map lead; missions have their own route. */
@@ -335,6 +347,8 @@ export class Game {
     if (flying) this.trail.add(flight.lat, flight.lon);
     if (flying && this.run) this.updateMission(this.run, dt);
 
+    this.sound.update(this.data, this.cfg, this.status.inside, this.status.phase === 'flying', dt);
+
     const moving = flying ? dt : 0;
     const place = flight.renderPose();
     const pose = this.camera.update(this.subject(), this.status.phase === 'crashed' ? dt : moving || 0.0001);
@@ -406,6 +420,7 @@ export class Game {
     cancelAnimationFrame(this.raf);
     this.abort.abort();
     this.controls?.destroy();
+    this.sound.destroy();
     this.layer.destroy();
     this.world.destroy();
   }

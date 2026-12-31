@@ -45,6 +45,8 @@ export interface FlightSettings {
   windFromDeg: number;
   windKt: number;
   quality: QualityId;
+  /** Sound volume, 0..1. */
+  volume: number;
   /** Chosen mission, or null for free flight. */
   mission: MissionId | null;
 }
@@ -61,5 +63,6 @@ export const DEFAULT_SETTINGS: FlightSettings = {
   windFromDeg: 90,
   windKt: 5,
   quality: 'high',
+  volume: 0.7,
   mission: null,
 };

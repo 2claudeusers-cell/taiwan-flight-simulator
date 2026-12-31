@@ -97,6 +97,7 @@ export function Hud({ game, status }: { game: Game; status: GameStatus }) {
         <span className={status.assist ? 'on' : 'off'}>飛行輔助 {status.assist ? '開' : '關'}</span>
         <span className="num">{perf}</span>
         <button className={status.map ? 'on' : ''} onMouseDown={(e) => e.preventDefault()} onClick={() => game.toggleMap()}>M 地圖</button>
+        <button className={status.sound ? 'on' : 'off'} onMouseDown={(e) => e.preventDefault()} onClick={() => game.toggleSound()}>V 聲音{status.sound ? '開' : '關'}</button>
         <span>H 操作說明</span>
       </div>
       {status.offline && <div className="notice">地形資料無法載入，目前以簡化地面飛行。請檢查網路連線。</div>}

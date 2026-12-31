@@ -144,6 +144,9 @@ export function MainMenu({ settings: s, onChange, onStart }: Props) {
               </div>
             </Field>
           </>}
+          <Field label={`音量　${Math.round(s.volume * 100)}%`}>
+            <input type="range" min={0} max={1} step={0.05} value={s.volume} onChange={(e) => set({ volume: Number(e.target.value) })} />
+          </Field>
           <Field label="畫質">
             <select value={s.quality} onChange={(e) => set({ quality: e.target.value as QualityId })}>
               {Object.entries(QUALITY).map(([id, q]) => <option key={id} value={id}>{q.label}</option>)}
