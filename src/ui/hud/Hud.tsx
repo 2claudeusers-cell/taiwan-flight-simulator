@@ -1,0 +1,109 @@
+import { useEffect, useRef, useState } from 'react';
+import type { AircraftConfig } from '../../game/aircraft/config';
+import { KEY_HELP } from '../../game/controls/Controls';
+import type { Game, GameStatus } from '../../game/Game';
+import type { FlightData } from '../../game/physics/FlightModel';
+import { PFD_HEIGHT, PFD_WIDTH, drawPfd } from './drawPfd';
+
+function Gauge({ label, value, text }: { label: string; value: number; text: string }) {
+  return (
+    <div className="gauge">
+      <span>{label}</span>
+      <div className="gauge-bar"><i style={{ width: `${Math.round(value * 100)}%` }} /></div>
+      <b>{text}</b>
+    </div>
+  );
+}
+
+/** Next useful action for a new pilot, based on the current flight state. */
+function hint(d: FlightData, cfg: AircraftConfig): string | null {
+  const s = cfg.speeds;
+  if (d.onGround && d.groundSpeedKt < 5 && d.throttle < 0.5) return '按住 R 將油門推到底，開始滑跑';
+  if (d.onGround && d.throttle > 0.5 && d.iasKt < s.rotate) return `保持跑道中心，到 ${s.rotate} 節時拉桿`;
+  if (d.onGround && d.throttle > 0.5) return '拉桿（S 或 ↓）離地';
+  if (!d.onGround && d.aglFt < 1500 && d.gear > 0.9 && cfg.gear.retractable && d.verticalSpeedFpm > 300) return '正爬升，按 G 收起落架';
+  if (!d.onGround && d.flaps > 0 && d.iasKt > s.climb && d.verticalSpeedFpm > 0) return '速度足夠，按 Z 收襟翼';
+  return null;
+}
+
+function warning(d: FlightData, cfg: AircraftConfig): string | null {
+  if (d.stalled) return '失速';
+  if (d.stallWarning) return '失速警告';
+  if (d.overspeed) return '超速';
+  if (cfg.gear.retractable && d.gear < 0.9 && d.aglFt < 500 && d.verticalSpeedFpm < -200) return '起落架未放下';
+  if (!d.onGround && d.aglFt < 1000 && d.verticalSpeedFpm < -2500) return '拉起';
+  return null;
+}
+
+export function Hud({ game, status }: { game: Game; status: GameStatus }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [data, setData] = useState<FlightData>(game.data);
+  const [perf, setPerf] = useState('');
+
+  useEffect(() => {
+    const c = canvas.current!;
+    const ratio = Math.max(1, window.devicePixelRatio);
+    c.width = PFD_WIDTH * ratio;
+    c.height = PFD_HEIGHT * ratio;
+    const ctx = c.getContext('2d')!;
+    ctx.scale(ratio, ratio);
+    let last = 0;
+    game.onFrame = (g) => {
+      drawPfd(ctx, g.data, g.cfg);
+      const now = performance.now();
+      // The text panels only need a few updates per second.
+      if (now - last > 120) {
+        last = now;
+        setData(g.data);
+        setPerf(`${g.pacer.fps.toFixed(0)} FPS · ${Math.round(g.pacer.scale * 100)}%`);
+      }
+    };
+    return () => {
+      game.onFrame = null;
+    };
+  }, [game]);
+
+  const { cfg } = game;
+  const jet = cfg.engine.kind === 'jet';
+  const warn = warning(data, cfg);
+  const tip = status.phase === 'flying' && !warn ? hint(data, cfg) : null;
+  const gearText = data.gear > 0.99 ? '放下' : data.gear < 0.01 ? '收起' : '運作中';
+
+  return (
+    <div className="hud">
+      <div className="hud-top">
+        <span>{cfg.name}</span>
+        <span>{status.camera}</span>
+        <span className={status.assist ? 'on' : 'off'}>飛行輔助 {status.assist ? '開' : '關'}</span>
+        <span className="num">{perf}</span>
+        <span>H 操作說明</span>
+      </div>
+      {status.offline && <div className="notice">地形資料無法載入，目前以簡化地面飛行。請檢查網路連線。</div>}
+      {warn && <div className="warning" role="alert">{warn}</div>}
+      {tip && <div className="tip">{tip}</div>}
+      <canvas ref={canvas} className="pfd" aria-label="主飛行顯示器" />
+      <div className="systems">
+        <Gauge label="油門" value={data.throttle} text={`${Math.round(data.throttle * 100)}%`} />
+        <Gauge
+          label={jet ? 'N1' : '轉速'}
+          value={data.engine}
+          text={cfg.engine.kind === 'prop' ? `${Math.round((700 + (cfg.engine.maxRpm - 700) * data.engine) / 10) * 10}` : `${(20 + 80 * data.engine).toFixed(0)}%`}
+        />
+        <Gauge label="燃油" value={data.fuelKg / cfg.fuelCapacity} text={`${data.fuelKg.toFixed(0)} kg`} />
+        <div className="states">
+          <span className={data.flaps > 0 ? 'lit' : ''}>襟翼 {data.flapLabel}</span>
+          {cfg.gear.retractable && <span className={data.gear > 0.99 ? 'lit' : data.gear > 0.01 ? 'busy' : ''}>起落架 {gearText}</span>}
+          {cfg.spoilers && <span className={data.spoilers > 0.05 ? 'busy' : ''}>減速板 {data.spoilers > 0.05 ? '開' : '收'}</span>}
+          <span className={data.brake > 0.1 ? 'busy' : ''}>煞車 {data.brake > 0.1 ? '作用' : '鬆開'}</span>
+        </div>
+      </div>
+      {status.help && (
+        <dl className="help">
+          {KEY_HELP.map(([key, action]) => (
+            <div key={key}><dt>{key}</dt><dd>{action}</dd></div>
+          ))}
+        </dl>
+      )}
+    </div>
+  );
+}

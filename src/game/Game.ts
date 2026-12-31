@@ -1,0 +1,268 @@
+import { QUALITY, SKY } from '../config/settings';
+import type { FlightSettings } from '../config/settings';
+import { World } from '../geospatial/cesium/World';
+import { AircraftLayer } from '../rendering/AircraftLayer';
+import { FramePacer } from '../rendering/FramePacer';
+import { AIRCRAFT } from './aircraft/config';
+import type { AircraftConfig, AircraftId } from './aircraft/config';
+import { createStrait200 } from './aircraft/models/strait200';
+import { createSwallow } from './aircraft/models/swallow';
+import type { AircraftModel } from './aircraft/models/types';
+import { AIRPORTS, offsetPosition, takeoffPosition } from './airport/airports';
+import { CAMERA_LABEL, CameraRig } from './camera/CameraRig';
+import type { CameraSubject } from './camera/CameraRig';
+import { Controls } from './controls/Controls';
+import type { Command } from './controls/Controls';
+import { FlightModel } from './physics/FlightModel';
+import type { FlightData } from './physics/FlightModel';
+import { DEG, MS_TO_KT, clamp, eulerFromQuat } from './physics/math';
+
+export type Phase = 'loading' | 'flying' | 'paused' | 'crashed';
+
+export interface GameStatus {
+  phase: Phase;
+  progress: string;
+  assist: boolean;
+  camera: string;
+  help: boolean;
+  offline: boolean;
+}
+
+const MODELS: Record<AircraftId, () => AircraftModel> = { swallow: createSwallow, strait200: createStrait200 };
+const FOV = 50 * DEG;
+const LOAD_TIMEOUT = 20;
+
+export class Game {
+  readonly world: World;
+  readonly layer: AircraftLayer;
+  readonly pacer = new FramePacer(1, 1);
+  flight!: FlightModel;
+  /** Latest flight data; replaced once per rendered frame. */
+  data!: FlightData;
+  cfg!: AircraftConfig;
+  /** Called after each frame; the HUD draws from here. */
+  onFrame: ((game: Game) => void) | null = null;
+
+  status: GameStatus = { phase: 'loading', progress: '', assist: true, camera: CAMERA_LABEL.chase, help: false, offline: false };
+  private readonly listeners = new Set<() => void>();
+  private settings!: FlightSettings;
+  private model!: AircraftModel;
+  private camera!: CameraRig;
+  private controls: Controls | null = null;
+  private raf = 0;
+  private last = 0;
+  private clock = 0;
+  private loadStarted = 0;
+  private groundReady = false;
+  private primed = { lat: 9, lon: 9 };
+  private readonly abort = new AbortController();
+
+  constructor(globe: HTMLElement, overlay: HTMLElement, credits: HTMLElement) {
+    this.world = new World(globe, credits);
+    this.layer = new AircraftLayer(overlay);
+    this.bindPointer(overlay);
+  }
+
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  };
+  getStatus = () => this.status;
+
+  private setStatus(patch: Partial<GameStatus>) {
+    this.status = { ...this.status, ...patch };
+    this.listeners.forEach((fn) => fn());
+  }
+
+  start(settings: FlightSettings) {
+    this.settings = settings;
+    this.cfg = AIRCRAFT[settings.aircraft];
+    const quality = QUALITY[settings.quality];
+    this.world.applyQuality(quality);
+    this.world.setCoverage(SKY[settings.sky].coverage);
+    this.pacer.setRange(quality.minScale, Math.min(quality.maxScale, Math.max(1, window.devicePixelRatio)));
+    this.layer.setShadowMap(quality.shadowMap);
+    this.applyResolution();
+
+    this.model = MODELS[settings.aircraft]();
+    this.layer.setModel(this.model, this.cfg.aero.b);
+    this.flight = new FlightModel(this.cfg, this.world.terrain.heightAt);
+    this.camera = new CameraRig(this.cfg.camera);
+    this.controls?.destroy();
+    this.controls = new Controls(this.flight.input, this.cfg, this.command, () => this.flight.onGround);
+    this.respawn();
+    if (!this.raf) {
+      this.last = performance.now();
+      this.raf = requestAnimationFrame(this.frame);
+    }
+  }
+
+  /** Puts the aircraft at its start position and waits for the scenery there. */
+  private respawn() {
+    const s = this.settings;
+    const { flight, cfg } = this;
+    const runway = AIRPORTS[s.airport].runways[s.runway];
+    const start = takeoffPosition(runway, s.end);
+    flight.wind = { from: s.windFromDeg * DEG, speed: s.windKt / MS_TO_KT, turbulence: s.windKt * 0.04 };
+    const airborne = s.start === 'air';
+    Object.assign(flight.input, {
+      pitch: 0, roll: 0, yaw: 0, brake: 0, spoilers: false,
+      throttle: airborne ? 0.6 : 0,
+      flapDetent: airborne ? 0 : cfg.flaps.takeoffDetent,
+      gearDown: !airborne || !cfg.gear.retractable,
+    });
+    flight.fuel = cfg.startFuel;
+    if (airborne) {
+      const p = offsetPosition(start.lat, start.lon, Math.sin(start.heading) * -3000, Math.cos(start.heading) * -3000);
+      flight.spawn({ ...p, alt: start.elevation + 900, heading: start.heading, speed: (cfg.speeds.cruise * 0.9) / MS_TO_KT });
+    } else {
+      flight.spawn({ ...start, alt: start.elevation + FlightModel.restHeight(cfg), speed: 0 });
+    }
+    this.data = flight.data();
+    this.camera.reset(start.heading);
+    this.world.setTime(s.hour);
+    this.groundReady = false;
+    this.primed = { lat: flight.lat, lon: flight.lon };
+    void this.world.terrain.prime(flight.lat, flight.lon).then(() => (this.groundReady = true));
+    this.loadStarted = performance.now();
+    this.controls!.enabled = false;
+    this.setStatus({ phase: 'loading', progress: '載入臺灣地形與影像', camera: CAMERA_LABEL.chase, assist: flight.assistEnabled });
+  }
+
+  private readonly command = (c: Command) => {
+    const { phase } = this.status;
+    if (phase === 'loading') return;
+    if (c === 'pause') {
+      if (phase === 'flying') this.pause();
+      else if (phase === 'paused') this.resume();
+    }
+    if (c === 'restart') this.restart();
+    if (c === 'help') this.setStatus({ help: !this.status.help });
+    if (c === 'camera') {
+      this.camera.next(this.subject());
+      this.setStatus({ camera: CAMERA_LABEL[this.camera.mode] });
+    }
+    if (c === 'assist') {
+      this.flight.assistEnabled = !this.flight.assistEnabled;
+      this.setStatus({ assist: this.flight.assistEnabled });
+    }
+  };
+
+  pause() {
+    this.controls!.enabled = false;
+    this.setStatus({ phase: 'paused' });
+  }
+
+  resume() {
+    this.controls!.enabled = true;
+    this.setStatus({ phase: 'flying' });
+  }
+
+  restart() {
+    this.respawn();
+  }
+
+  private applyResolution() {
+    this.world.setResolution(this.pacer.scale);
+    this.layer.setResolution(this.pacer.scale);
+  }
+
+  private subject(): CameraSubject {
+    const { flight } = this;
+    const pose = flight.renderPose();
+    const e = eulerFromQuat(pose.q);
+    return {
+      yaw: e.yaw,
+      pitch: e.pitch,
+      velocity: flight.velocityNed,
+      groundBelow: (east, north) => {
+        const p = offsetPosition(pose.lat, pose.lon, east, north);
+        return this.world.terrain.heightAt(p.lat, p.lon) - pose.alt;
+      },
+    };
+  }
+
+  private readonly frame = (now: number) => {
+    this.raf = requestAnimationFrame(this.frame);
+    const dt = clamp((now - this.last) / 1000, 0, 0.1);
+    if (this.status.phase === 'flying' && this.pacer.frame((now - this.last) / 1000)) this.applyResolution();
+    this.last = now;
+    this.tick(dt);
+  };
+
+  /** One frame: input, physics, camera, globe, aircraft, HUD. */
+  tick(dt: number) {
+    const { flight, world, layer } = this;
+    const flying = this.status.phase === 'flying';
+    if (flying) {
+      this.controls!.update(dt);
+      flight.update(dt);
+      this.clock += dt;
+      if (Math.hypot(flight.lat - this.primed.lat, flight.lon - this.primed.lon) > 0.0004) {
+        this.primed = { lat: flight.lat, lon: flight.lon };
+        void world.terrain.prime(flight.lat, flight.lon);
+      }
+      if (flight.crashed) {
+        this.controls!.enabled = false;
+        this.setStatus({ phase: 'crashed' });
+      }
+    }
+    this.data = flight.data();
+
+    const moving = flying ? dt : 0;
+    const place = flight.renderPose();
+    const pose = this.camera.update(this.subject(), this.status.phase === 'crashed' ? dt : moving || 0.0001);
+    world.update(place.lat, place.lon, place.alt, moving);
+    world.setCamera(pose.offset, pose.direction, pose.up, FOV, 1);
+    world.render();
+
+    this.model.animate(this.data, flight.surfaces, moving, this.clock);
+    layer.setAttitude(place.q);
+    layer.setSun(world.sun, place.alt - world.terrain.heightAt(place.lat, place.lon));
+    layer.camera.fov = FOV / DEG;
+    layer.camera.position.set(pose.offset[0], pose.offset[2], -pose.offset[1]);
+    layer.camera.up.set(pose.up[0], pose.up[2], -pose.up[1]);
+    layer.camera.lookAt(
+      pose.offset[0] + pose.direction[0], pose.offset[2] + pose.direction[2], -pose.offset[1] - pose.direction[1],
+    );
+    layer.resize();
+    layer.render();
+
+    if (this.status.phase === 'loading') this.checkLoaded();
+    this.onFrame?.(this);
+  }
+
+  private checkLoaded() {
+    const waited = (performance.now() - this.loadStarted) / 1000;
+    const done = this.groundReady && waited > 1 && this.world.ready;
+    if (!done && waited < LOAD_TIMEOUT) return;
+    // Without scenery the flight still works, over graded runways and a plain globe.
+    this.controls!.enabled = true;
+    this.pacer.settle();
+    this.setStatus({ phase: 'flying', offline: this.world.terrain.failures > 0 && !this.groundReady });
+  }
+
+  private bindPointer(el: HTMLElement) {
+    const { signal } = this.abort;
+    el.addEventListener('pointerdown', (e) => {
+      el.setPointerCapture(e.pointerId);
+      this.camera?.setDragging(true);
+    }, { signal });
+    el.addEventListener('pointermove', (e) => {
+      if (e.buttons) this.camera?.drag(e.movementX, e.movementY);
+    }, { signal });
+    el.addEventListener('pointerup', () => this.camera?.setDragging(false), { signal });
+    el.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      this.camera?.wheel(e.deltaY);
+    }, { signal, passive: false });
+  }
+
+  destroy() {
+    cancelAnimationFrame(this.raf);
+    this.abort.abort();
+    this.controls?.destroy();
+    this.layer.destroy();
+    this.world.destroy();
+  }
+}
