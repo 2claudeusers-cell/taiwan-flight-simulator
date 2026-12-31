@@ -1,11 +1,11 @@
 import {
   BoxGeometry, CanvasTexture, CapsuleGeometry, CircleGeometry, CylinderGeometry, DoubleSide, Group, LatheGeometry, Mesh,
-  MeshBasicMaterial, TorusGeometry, Vector2, Vector3,
+  MeshBasicMaterial, MeshStandardMaterial, TorusGeometry, Vector2, Vector3,
 } from 'three';
 import type { Material } from 'three';
-import { bladeGeometry, controlSurface, deflect, loftFuselage, solid, twoSided, wingPanel } from '../../../rendering/geometry';
+import { bladeGeometry, controlSurface, deflect, loftFuselage, solid, teardrop, twoSided, wingPanel } from '../../../rendering/geometry';
 import type { LoftOptions, Station, WingSection } from '../../../rendering/geometry';
-import { SkinPainter, glass, lamp, matte, metal, paint } from '../../../rendering/materials';
+import { SkinPainter, glass, lamp, matte, metal, paint, panels } from '../../../rendering/materials';
 import { DEG } from '../../physics/math';
 import { createSwallowCockpit } from '../cockpit/swallowCockpit';
 import { animateLamps } from './types';
@@ -73,6 +73,27 @@ function livery() {
     sweep(CORAL, -0.2, -0.13);
     ctx.fillStyle = NAVY;
     SkinPainter.text(ctx, side, 'TW-180S', 2.45, 0.08, 0.17);
+    // Riveted skin joints.
+    for (const z of [-1.75, 1.6, 2.1, 2.6, 3.0, 3.4, 3.9, 4.4]) SkinPainter.seam(ctx, z, -0.95, z, 0.95, 0.032);
+    SkinPainter.seam(ctx, 1.1, -0.3, 5, -0.1, 0.032);
+    SkinPainter.seam(ctx, 1.95, 0.3, 5, 0.42, 0.032);
+    // Rubber seals around the windows.
+    ctx.strokeStyle = '#23282c';
+    ctx.lineWidth = 0.028;
+    ctx.strokeRect(-0.38, 0.241, 0.74, 0.293);
+    ctx.strokeRect(0.46, 0.241, 0.56, 0.293);
+    ctx.strokeRect(-1.1, 0.304, 0.66, 0.7);
+    ctx.strokeRect(1.3, 0.482, 0.65, 0.5);
+    // Cooling louvres, cowling latches and exhaust soot.
+    ctx.fillStyle = 'rgba(16,20,24,0.75)';
+    for (let i = 0; i < 6; i++) ctx.fillRect(-1.62 + i * 0.055, -0.2, 0.022, 0.13);
+    ctx.fillStyle = '#8b9196';
+    for (const z of [-2.1, -1.8, -1.5, -1.25]) ctx.fillRect(z, 0.105, 0.05, 0.03);
+    const soot = ctx.createLinearGradient(-1.4, 0, 1.4, 0);
+    soot.addColorStop(0, 'rgba(30,26,22,0.4)');
+    soot.addColorStop(1, 'rgba(30,26,22,0)');
+    ctx.fillStyle = soot;
+    ctx.fillRect(-1.4, -0.9, 2.8, 0.16);
     // Door, cowling and panel lines.
     ctx.strokeStyle = 'rgba(20,25,30,0.45)';
     ctx.lineWidth = 0.009;
@@ -119,8 +140,10 @@ function tube(from: Vector3, to: Vector3, radius: number, material: Material, fl
 export function createSwallow(): AircraftModel {
   const root = new Group();
   const white = twoSided(paint('#f4f5f3'));
-  const navy = twoSided(paint(NAVY));
   const coral = twoSided(paint(CORAL));
+  const whiteSkin = twoSided(panels('#f4f5f3', 0.55, [0.12, 0.3, 0.55]));
+  const navySkin = twoSided(panels(NAVY, 0.3, []));
+  const coralSkin = twoSided(panels(CORAL, 0.3, []));
   const dark = matte('#1c1f23');
   const rubber = matte('#141414', 0.95);
   const chrome = metal('#d9dcdf', 0.14);
@@ -158,29 +181,63 @@ export function createSwallow(): AircraftModel {
     dashboard.add(yoke, tube(new Vector3(x, 0.14, -0.72), new Vector3(x, 0.17, -0.95), 0.012, alloy));
   }
 
+  const lens = new MeshStandardMaterial({ color: '#e9f1f5', roughness: 0.08, metalness: 0.4 });
+  /** Small streamlined cover; `squash` flattens its height. */
+  const pod = (length: number, radius: number, x: number, y: number, z: number, m: Material, squash = 1) => {
+    const mesh = solid(teardrop(length, radius), m);
+    mesh.scale.y = squash;
+    mesh.position.set(x, y, z);
+    root.add(mesh);
+    return mesh;
+  };
+
   // Wing, struts and tail.
   const surfaces = { ail: [] as ReturnType<typeof controlSurface>[], flap: [] as ReturnType<typeof controlSurface>[], elev: [] as ReturnType<typeof controlSurface>[] };
   for (const kind of ['right', 'left'] as const) {
     const sign = kind === 'right' ? 1 : -1;
-    root.add(solid(wingPanel(kind, WING, 0, 5.5, 0, 0.72), white));
-    root.add(solid(wingPanel(kind, WING, 0, 0.62, 0.72, 1), white));
+    root.add(solid(wingPanel(kind, WING, 0, 5.5, 0, 0.72), whiteSkin));
+    root.add(solid(wingPanel(kind, WING, 0, 0.62, 0.72, 1), whiteSkin));
     root.add(solid(wingPanel(kind, WING, 5.18, 5.5, 0.72, 1), white));
-    const flap = controlSurface(kind, WING, 0.64, 2.75, 0.725, white);
-    const aileron = controlSurface(kind, WING, 2.77, 5.16, 0.725, navy);
+    const flap = controlSurface(kind, WING, 0.64, 2.75, 0.725, whiteSkin);
+    const aileron = controlSurface(kind, WING, 2.77, 5.16, 0.725, navySkin);
     surfaces.flap.push(flap);
     surfaces.ail.push(aileron);
     root.add(flap.group, aileron.group);
     // Coral wing tips.
     root.add(solid(wingPanel(kind, WING.map((s) => ({ ...s, y: s.y - 0.002, z: s.z - 0.004, chord: s.chord * 1.008, t: s.t * 1.05 })), 5.17, 5.499, 0, 0.72), coral));
-    root.add(tube(new Vector3(sign * 0.54, -0.42, -0.12), new Vector3(sign * 2.55, 0.92, 0.0), 0.028, white, 2.6));
+    const [low, high] = [new Vector3(sign * 0.54, -0.42, -0.12), new Vector3(sign * 2.55, 0.92, 0.0)];
+    root.add(tube(low, high, 0.028, white, 2.6));
+    // Fairings where the strut meets cabin and wing, and a short brace to the wing.
+    pod(0.36, 0.05, sign * 0.565, -0.41, -0.1, white, 0.9);
+    pod(0.4, 0.05, sign * 2.52, 0.9, 0.0, white, 0.7);
+    root.add(tube(low.clone().lerp(high, 0.66), new Vector3(sign * 1.75, 0.93, 0.05), 0.012, white, 1.8));
+    // Fillet between cabin roof and wing, blending the joint on both faces.
+    const fillet = solid(teardrop(1.75, 0.07), white);
+    fillet.scale.set(1.5, 0.9, 1);
+    fillet.position.set(sign * 0.52, 0.885, 0.06);
+    root.add(fillet);
+    pod(0.62, 0.05, sign * 0.13, 0.17, 4.42, white, 1);
+    // Fuel cap, hinge brackets, tie-down ring and landing light.
+    const cap = solid(new CylinderGeometry(0.05, 0.05, 0.012, 20), alloy);
+    cap.position.set(sign * 1.35, 1.075, -0.12);
+    root.add(cap);
+    for (const at of [0.9, 1.7, 2.6, 3.4, 4.3, 5.0]) pod(0.2, 0.018, sign * at, 0.905 + at * 0.022, at < 2.75 ? 0.58 : 0.5, alloy, 1);
+    const landing = solid(new CapsuleGeometry(0.035, 0.2, 6, 14), lens);
+    landing.rotation.z = Math.PI / 2;
+    landing.position.set(sign * 3.4, 1.0, -0.475);
+    root.add(landing);
+    // Entry step and door handle.
+    root.add(tube(new Vector3(sign * 0.5, -0.5, -0.3), new Vector3(sign * 0.72, -0.72, -0.3), 0.012, dark));
+    box(0.16, 0.015, 0.12, sign * 0.74, -0.725, -0.3, dark);
+    box(0.02, 0.022, 0.13, sign * 0.575, -0.04, 0.3, chrome);
 
-    root.add(solid(wingPanel(kind, TAIL, 0, 1.72, 0, 0.58, 0), white));
-    const elevator = controlSurface(kind, TAIL, 0.1, 1.7, 0.585, navy, 0);
+    root.add(solid(wingPanel(kind, TAIL, 0, 1.72, 0, 0.58, 0), whiteSkin));
+    const elevator = controlSurface(kind, TAIL, 0.1, 1.7, 0.585, navySkin, 0);
     surfaces.elev.push(elevator);
     root.add(elevator.group);
   }
-  root.add(solid(wingPanel('fin', FIN, 0.2, 1.72, 0, 0.62, 0), navy));
-  const rudder = controlSurface('fin', FIN, 0.26, 1.7, 0.625, coral, 0);
+  root.add(solid(wingPanel('fin', FIN, 0.2, 1.72, 0, 0.62, 0), navySkin));
+  const rudder = controlSurface('fin', FIN, 0.26, 1.7, 0.625, coralSkin, 0);
   root.add(rudder.group);
 
   // Cowling details.
@@ -194,6 +251,14 @@ export function createSwallow(): AircraftModel {
   root.add(tube(new Vector3(0.22, -0.42, -1.6), new Vector3(0.24, -0.72, -1.45), 0.035, alloy));
   root.add(tube(new Vector3(-1.9, 0.86, -0.4), new Vector3(-1.9, 0.72, -0.62), 0.01, chrome));
   root.add(tube(new Vector3(0, 1.0, 0.7), new Vector3(0, 1.32, 0.86), 0.008, white));
+  pod(0.3, 0.035, 0, 1.0, 0.72, white, 0.8);
+  root.add(tube(new Vector3(0.18, 0.98, 0.3), new Vector3(0.18, 1.14, 0.38), 0.006, white));
+  // Rubber lip behind the spinner, air filter and landing light in the lower cowling.
+  const lip = solid(new TorusGeometry(0.2, 0.018, 10, 36), dark);
+  lip.position.set(0, 0.02, -2.352);
+  root.add(lip);
+  const filter = box(0.2, 0.09, 0.03, 0, -0.17, -2.335, dark);
+  filter.rotation.x = -0.12;
 
   // Propeller.
   const prop = new Group();
@@ -235,21 +300,39 @@ export function createSwallow(): AircraftModel {
     tyre.rotation.y = Math.PI / 2;
     const hub = solid(new CylinderGeometry(r * 0.45, r * 0.45, 0.09, 18), alloy);
     hub.rotation.z = Math.PI / 2;
-    const fairing = solid(new CapsuleGeometry(0.115, 0.42, 8, 20), white);
-    fairing.rotation.x = Math.PI / 2;
-    fairing.scale.set(1, 1, 1.25);
-    fairing.position.set(0, 0.09, 0.08);
-    g.add(tyre, hub, fairing);
+    // Wheel cover with a pointed tail, a painted stripe and the tyre showing below.
+    const fairing = solid(teardrop(1.02, 0.135), white);
+    fairing.scale.set(0.92, 1.3, 1);
+    fairing.position.set(0, 0.075, -0.03);
+    const stripe = solid(teardrop(1.03, 0.1355), coral);
+    stripe.scale.set(0.925, 0.28, 1);
+    stripe.position.set(0, 0.075, -0.03);
+    const bolt = solid(new CylinderGeometry(0.03, 0.03, 0.262, 14), alloy);
+    bolt.rotation.z = Math.PI / 2;
+    g.add(tyre, hub, fairing, stripe, bolt);
     g.position.set(x, -1.31 + r, z);
     root.add(g);
     wheels.push(g);
     return g;
   };
   wheel(0, -1.6, 0.19);
-  root.add(tube(new Vector3(0, -0.4, -1.55), new Vector3(0, -1.05, -1.6), 0.035, chrome));
+  // Nose leg: painted cylinder, polished piston, fork and scissor links.
+  root.add(tube(new Vector3(0, -0.4, -1.55), new Vector3(0, -0.76, -1.575), 0.048, white));
+  root.add(tube(new Vector3(0, -0.74, -1.574), new Vector3(0, -0.98, -1.594), 0.032, chrome));
+  root.add(tube(new Vector3(0, -0.74, -1.574), new Vector3(0, -0.765, -1.576), 0.056, alloy));
+  root.add(tube(new Vector3(0, -0.72, -1.53), new Vector3(0, -0.83, -1.44), 0.013, alloy, 2.2));
+  root.add(tube(new Vector3(0, -0.83, -1.44), new Vector3(0, -0.95, -1.55), 0.013, alloy, 2.2));
+  pod(0.5, 0.1, 0, -0.5, -1.56, white, 0.7);
   for (const x of [-1.3, 1.3]) {
     wheel(x, 0.45, 0.21);
-    root.add(tube(new Vector3(Math.sign(x) * 0.42, -0.5, 0.4), new Vector3(x * 0.97, -1.06, 0.45), 0.035, white, 2));
+    // Tapered steel spring leg, with covers at both ends.
+    const [hip, foot] = [new Vector3(Math.sign(x) * 0.38, -0.48, 0.4), new Vector3(x * 0.985, -1.06, 0.45)];
+    const spring = tube(hip, foot, 0.035, white, 2.4);
+    spring.geometry.dispose();
+    spring.geometry = new CylinderGeometry(0.024, 0.04, hip.distanceTo(foot), 18);
+    root.add(spring);
+    pod(0.62, 0.08, Math.sign(x) * 0.43, -0.5, 0.42, white, 0.6);
+    pod(0.34, 0.06, x * 0.96, -1.03, 0.45, white, 0.9);
   }
 
   const lamps: Lamps = {

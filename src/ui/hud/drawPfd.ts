@@ -10,15 +10,38 @@ const AMBER = '#ffb52e';
 const RED = '#ff4b3e';
 const CX = 190, CY = 118, HALF_W = 92, HALF_H = 98;
 const PX_PER_DEG = 4.6;
+const PANEL = 'rgba(8,14,18,0.74)';
+
+/** Moves an upright coordinate onto the pixel grid, so that thin straight lines have sharp edges. */
+function snapper(ctx: CanvasRenderingContext2D) {
+  const { a: k, e, f } = ctx.getTransform();
+  /** Line width in whole pixels, never thinner than one. */
+  const width = (w: number) => Math.max(1, Math.round(w * k)) / k;
+  // A line with an odd number of pixels is centred on a pixel, an even one between two.
+  const centre = (v: number, w: number, o: number) => {
+    const half = (Math.max(1, Math.round(w * k)) % 2) / 2;
+    return (Math.round(v * k + o - half) + half - o) / k;
+  };
+  return {
+    width,
+    x: (v: number, w = 1) => centre(v, w, e), y: (v: number, w = 1) => centre(v, w, f),
+    /** Filled box with both edges on the grid. */
+    box: (x: number, y: number, w: number, h: number) => {
+      const at = (v: number, o: number) => (Math.round(v * k + o) - o) / k;
+      ctx.fillRect(at(x, e), at(y, f), at(x + w, e) - at(x, e), at(y + h, f) - at(y, f));
+    },
+  };
+}
 
 function tape(
   ctx: CanvasRenderingContext2D, x: number, w: number, value: number, step: number, label: number, pxPerUnit: number,
   align: 'left' | 'right', text: string, bands: [number, number, string][] = [],
 ) {
   const top = CY - HALF_H, h = HALF_H * 2;
+  const snap = snapper(ctx);
   ctx.save();
-  ctx.fillStyle = 'rgba(8,14,18,0.62)';
-  ctx.fillRect(x, top, w, h);
+  ctx.fillStyle = PANEL;
+  snap.box(x, top, w, h);
   ctx.beginPath();
   ctx.rect(x, top, w, h);
   ctx.clip();
@@ -27,16 +50,16 @@ function tape(
   for (const [lo, hi, colour] of bands) {
     ctx.fillStyle = colour;
     const y1 = CY - (hi - value) * pxPerUnit, y0 = CY - (lo - value) * pxPerUnit;
-    ctx.fillRect(edge - (align === 'right' ? 4 : 0), y1, 4, y0 - y1);
+    snap.box(edge - (align === 'right' ? 4 : 0), y1, 4, y0 - y1);
   }
   ctx.strokeStyle = ctx.fillStyle = WHITE;
-  ctx.lineWidth = 1;
-  ctx.font = `13px ${FONT}`;
+  ctx.lineWidth = snap.width(1.4);
+  ctx.font = `500 14.5px ${FONT}`;
   ctx.textBaseline = 'middle';
   ctx.textAlign = align;
   const range = HALF_H / pxPerUnit;
   for (let v = Math.ceil((value - range) / step) * step; v <= value + range; v += step) {
-    const y = CY - (v - value) * pxPerUnit;
+    const y = snap.y(CY - (v - value) * pxPerUnit, 1.4);
     const major = Math.round(v / step) % Math.round(label / step) === 0;
     ctx.beginPath();
     ctx.moveTo(edge + dir * 5, y);
@@ -46,13 +69,26 @@ function tape(
   }
   ctx.fillStyle = '#05090c';
   ctx.strokeStyle = WHITE;
-  ctx.fillRect(x + 1, CY - 14, w - 2, 28);
-  ctx.strokeRect(x + 1, CY - 14, w - 2, 28);
+  const bx = snap.x(x + 1, 1.4), by = snap.y(CY - 14, 1.4), bw = snap.x(x + w - 1, 1.4) - bx, bh = snap.y(CY + 14, 1.4) - by;
+  ctx.fillRect(bx, by, bw, bh);
+  ctx.strokeRect(bx, by, bw, bh);
   ctx.fillStyle = WHITE;
-  ctx.font = `600 19px ${FONT}`;
+  ctx.font = `600 21px ${FONT}`;
   ctx.textAlign = 'center';
   ctx.fillText(text, x + w / 2, CY + 1);
   ctx.restore();
+}
+
+/** White line with a thin dark edge, readable on both sky and ground. */
+function outlined(ctx: CanvasRenderingContext2D, path: () => void) {
+  const width = ctx.lineWidth;
+  ctx.save();
+  path();
+  ctx.strokeStyle = 'rgba(5,12,18,0.45)';
+  ctx.lineWidth = width + 1.6;
+  ctx.stroke();
+  ctx.restore();
+  ctx.stroke();
 }
 
 /** Primary flight display. Every value comes from the shared FlightData. */
@@ -72,26 +108,27 @@ export function drawPfd(ctx: CanvasRenderingContext2D, d: FlightData, cfg: Aircr
   ctx.fillStyle = '#7a5230';
   ctx.fillRect(-250, horizon, 500, 700);
   ctx.strokeStyle = ctx.fillStyle = WHITE;
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = 1.8;
   ctx.beginPath();
   ctx.moveTo(-250, horizon);
   ctx.lineTo(250, horizon);
   ctx.stroke();
-  ctx.font = `11px ${FONT}`;
+  ctx.font = `600 13px ${FONT}`;
   ctx.textBaseline = 'middle';
   for (let p = -80; p <= 80; p += 5) {
     const y = horizon - p * PX_PER_DEG;
     if (p === 0 || Math.abs(y) > 62) continue;
     const w = p % 10 === 0 ? 27 : 13;
-    ctx.beginPath();
-    ctx.moveTo(-w, y);
-    ctx.lineTo(w, y);
-    ctx.stroke();
+    outlined(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(-w, y);
+      ctx.lineTo(w, y);
+    });
     if (p % 10 === 0) {
       ctx.textAlign = 'right';
-      ctx.fillText(String(Math.abs(p)), -w - 4, y);
+      ctx.fillText(String(Math.abs(p)), -w - 5, y);
       ctx.textAlign = 'left';
-      ctx.fillText(String(Math.abs(p)), w + 4, y);
+      ctx.fillText(String(Math.abs(p)), w + 5, y);
     }
   }
   // Bank pointer turns with the horizon; the scale stays fixed.
@@ -105,14 +142,15 @@ export function drawPfd(ctx: CanvasRenderingContext2D, d: FlightData, cfg: Aircr
   ctx.save();
   ctx.translate(CX, CY);
   ctx.strokeStyle = WHITE;
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = 1.8;
   for (const a of [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60]) {
     const r = (a * Math.PI) / 180;
     const len = a % 30 === 0 ? 11 : 6;
-    ctx.beginPath();
-    ctx.moveTo(Math.sin(r) * 82, -Math.cos(r) * 82);
-    ctx.lineTo(Math.sin(r) * (82 + len), -Math.cos(r) * (82 + len));
-    ctx.stroke();
+    outlined(ctx, () => {
+      ctx.beginPath();
+      ctx.moveTo(Math.sin(r) * 82, -Math.cos(r) * 82);
+      ctx.lineTo(Math.sin(r) * (82 + len), -Math.cos(r) * (82 + len));
+    });
   }
   ctx.strokeStyle = '#05090c';
   ctx.lineWidth = 7;
@@ -152,25 +190,26 @@ export function drawPfd(ctx: CanvasRenderingContext2D, d: FlightData, cfg: Aircr
 
   // Heading strip.
   ctx.save();
-  ctx.fillStyle = 'rgba(8,14,18,0.62)';
-  ctx.fillRect(CX - HALF_W, 226, HALF_W * 2, 40);
+  const snap = snapper(ctx);
+  ctx.fillStyle = PANEL;
+  snap.box(CX - HALF_W, 226, HALF_W * 2, 40);
   ctx.beginPath();
   ctx.rect(CX - HALF_W, 226, HALF_W * 2, 40);
   ctx.clip();
   ctx.fillStyle = ctx.strokeStyle = WHITE;
-  ctx.lineWidth = 1;
+  ctx.lineWidth = snap.width(1.4);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = `13px ${FONT}`;
+  ctx.font = `600 15px ${FONT}`;
   for (let h = Math.ceil((d.headingDeg - 32) / 5) * 5; h <= d.headingDeg + 32; h += 5) {
-    const x = CX + (h - d.headingDeg) * 3;
+    const x = snap.x(CX + (h - d.headingDeg) * 3, 1.4);
     ctx.beginPath();
     ctx.moveTo(x, 226);
     ctx.lineTo(x, h % 10 === 0 ? 235 : 231);
     ctx.stroke();
     if (h % 30 === 0) {
       const n = ((h % 360) + 360) % 360;
-      ctx.fillText(({ 0: 'N', 90: 'E', 180: 'S', 270: 'W' } as Record<number, string>)[n] ?? String(n / 10), x, 245);
+      ctx.fillText(({ 0: 'N', 90: 'E', 180: 'S', 270: 'W' } as Record<number, string>)[n] ?? String(n / 10), x, 248);
     }
   }
   ctx.fillStyle = AMBER;
@@ -181,15 +220,15 @@ export function drawPfd(ctx: CanvasRenderingContext2D, d: FlightData, cfg: Aircr
   ctx.fill();
   ctx.restore();
 
-  ctx.font = `12px ${FONT}`;
+  ctx.font = `500 14px ${FONT}`;
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = 'rgba(8,14,18,0.62)';
-  ctx.fillRect(8, 226, 78, 40);
-  ctx.fillRect(294, 226, 78, 40);
+  ctx.fillStyle = PANEL;
+  snap.box(8, 226, 78, 40);
+  snap.box(294, 226, 78, 40);
   ctx.fillStyle = WHITE;
   ctx.textAlign = 'center';
-  ctx.fillText(`GS ${d.groundSpeedKt.toFixed(0)}`, 47, 238);
-  ctx.fillText(jet ? `M ${d.mach.toFixed(2)}` : `TAS ${d.tasKt.toFixed(0)}`, 47, 255);
-  ctx.fillText(`${d.verticalSpeedFpm >= 0 ? '+' : '−'}${Math.abs(Math.round(d.verticalSpeedFpm / 10) * 10)}`, 333, 238);
-  ctx.fillText(d.aglFt < 2500 ? `RA ${d.aglFt.toFixed(0)}` : 'FT/MIN', 333, 255);
+  ctx.fillText(`GS ${d.groundSpeedKt.toFixed(0)}`, 47, 237);
+  ctx.fillText(jet ? `M ${d.mach.toFixed(2)}` : `TAS ${d.tasKt.toFixed(0)}`, 47, 256);
+  ctx.fillText(`${d.verticalSpeedFpm >= 0 ? '+' : '−'}${Math.abs(Math.round(d.verticalSpeedFpm / 10) * 10)}`, 333, 237);
+  ctx.fillText(d.aglFt < 2500 ? `RA ${d.aglFt.toFixed(0)}` : 'FT/MIN', 333, 256);
 }

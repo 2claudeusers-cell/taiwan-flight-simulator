@@ -8,7 +8,8 @@ import { mercatorTile } from '../terrain/TerrainSource';
 import { createLayoutPainter } from './layoutPaint';
 import type { Bounds } from './layoutPaint';
 
-const TILE = 256;
+/** Twice the usual size, so that markings stay sharp right under the camera. */
+const TILE = 512;
 const EARTH_RADIUS = 6371000;
 const PAINT = 'rgba(238,238,232,0.94)';
 
@@ -16,15 +17,32 @@ let grass: HTMLCanvasElement | null = null;
 function grassTexture() {
   if (!grass) {
     grass = document.createElement('canvas');
-    grass.width = grass.height = 128;
+    const size = 512;
+    grass.width = grass.height = size;
     const ctx = grass.getContext('2d')!;
-    for (let i = 0; i < 128; i++) {
-      for (let j = 0; j < 128; j++) {
-        const n = Math.random() * 16;
-        ctx.fillStyle = `rgb(${82 + n},${89 + n},${64 + n * 0.7})`;
-        ctx.fillRect(i, j, 1, 1);
+    const image = ctx.createImageData(size, size);
+    // Patches of several sizes that repeat without a seam.
+    const octave = (cells: number) => {
+      const v = Float32Array.from({ length: cells * cells }, () => Math.random() - 0.5);
+      return (x: number, y: number) => {
+        const u = (x / size) * cells, w = (y / size) * cells;
+        const i = Math.floor(u), j = Math.floor(w);
+        const fu = u - i, fw = w - j, su = fu * fu * (3 - 2 * fu), sw = fw * fw * (3 - 2 * fw);
+        const at = (a: number, b: number) => v[(b % cells) * cells + (a % cells)];
+        return (at(i, j) * (1 - su) + at(i + 1, j) * su) * (1 - sw) + (at(i, j + 1) * (1 - su) + at(i + 1, j + 1) * su) * sw;
+      };
+    };
+    const [broad, middle, small] = [octave(7), octave(29), octave(120)];
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const b = broad(x, y), m = middle(x, y);
+        const n = b * 26 + m * 22 + small(x, y) * 20 + (Math.random() - 0.5) * 16;
+        // Dry patches are browner, lush ones greener.
+        const dry = b * 14 + m * 12;
+        image.data.set([92 + n + dry, 98 + n, 68 + n * 0.7 - dry * 0.4, 255], (y * size + x) * 4);
       }
     }
+    ctx.putImageData(image, 0, 0);
   }
   return grass;
 }
@@ -58,6 +76,25 @@ function paintRunway(ctx: CanvasRenderingContext2D, r: Runway, metresPerPixel: n
   ctx.fillRect(-60, -half - 7.5, len + 120, w + 15);
   ctx.fillStyle = '#5a5b5e';
   ctx.fillRect(0, -half, len, w);
+  // Asphalt laid and repaired at different times.
+  if (metresPerPixel < 5) {
+    const lane = w / 6;
+    const tone = (a: number, b: number) => {
+      const v = Math.sin(a * 12.9898 + b * 78.233 + len) * 43758.5453;
+      return v - Math.floor(v);
+    };
+    for (let i = 0; i * 45 < len; i++) {
+      for (let j = 0; j < 6; j++) {
+        const v = tone(i, j);
+        ctx.fillStyle = v < 0.5 ? `rgba(0,0,0,${(0.5 - v) * 0.16})` : `rgba(255,255,255,${(v - 0.5) * 0.09})`;
+        ctx.fillRect(i * 45, -half + j * lane, Math.min(45, len - i * 45), lane);
+        if (tone(i + 0.5, j) > 0.93) {
+          ctx.fillStyle = 'rgba(20,20,24,0.14)';
+          ctx.fillRect(i * 45 + v * 25, -half + j * lane + 0.4, 6 + v * 12, lane - 0.8);
+        }
+      }
+    }
+  }
   // Slab joints and rubber, visible from the ground only.
   if (metresPerPixel < 1) {
     ctx.fillStyle = 'rgba(0,0,0,0.10)';
@@ -72,8 +109,12 @@ function paintRunway(ctx: CanvasRenderingContext2D, r: Runway, metresPerPixel: n
     g.addColorStop(0.35, 'rgba(14,14,16,0.45)');
     g.addColorStop(1, 'rgba(14,14,16,0)');
     ctx.fillStyle = g;
-    ctx.fillRect(x, -7, 650, 4.5);
-    ctx.fillRect(x, 2.5, 650, 4.5);
+    // Many overlapping tyre marks, densest where the main wheels touch down.
+    ctx.globalAlpha = 0.4;
+    for (const [y, width] of [[-7, 4.5], [2.5, 4.5], [-6.2, 2.6], [3.6, 2.6], [-5.4, 0.8], [4.4, 0.8], [-3.4, 0.5], [3, 0.4], [-8.4, 0.5], [7.6, 0.6]]) {
+      ctx.fillRect(x, y, 650, width);
+    }
+    ctx.globalAlpha = 1;
   }
 
   ctx.fillStyle = PAINT;

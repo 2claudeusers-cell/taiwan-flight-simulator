@@ -195,7 +195,10 @@ export class Game {
 
   private applyResolution() {
     this.world.setResolution(this.pacer.scale);
-    this.layer.setResolution(this.pacer.scale);
+    // Aircraft and instruments are cheap next to the scenery, so they keep the screen's own
+    // resolution unless the computer is clearly short of time.
+    const screen = Math.min(window.devicePixelRatio, 2);
+    this.layer.setResolution(this.pacer.scale >= 0.85 ? Math.max(this.pacer.scale, screen) : this.pacer.scale);
   }
 
   /** Taxi guidance for the HUD, or null when not taxiing. */

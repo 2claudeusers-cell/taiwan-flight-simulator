@@ -1,5 +1,5 @@
 import {
-  AdditiveBlending, CanvasTexture, Color, MeshPhysicalMaterial, MeshStandardMaterial, SRGBColorSpace, Sprite, SpriteMaterial,
+  AdditiveBlending, CanvasTexture, Color, MeshPhysicalMaterial, MeshStandardMaterial, RepeatWrapping, SRGBColorSpace, Sprite, SpriteMaterial,
 } from 'three';
 
 export const paint = (color: string, extra: object = {}) =>
@@ -14,6 +14,52 @@ export const glass = (opacity: number, tint = '#0d1a22') =>
     color: tint, roughness: 0.04, metalness: 0, transparent: true, opacity, clearcoat: 1, clearcoatRoughness: 0.02,
     depthWrite: false, envMapIntensity: 1.4,
   });
+
+/** Metal skin for wings: seams, rivets and slight wear. `rib` is the distance between ribs (m). */
+export function panels(color: string, rib: number, spars: number[], extra: object = {}) {
+  const size = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, size, size);
+  // Two bays per tile, one a little duller than the other, with streaks along the airflow.
+  ctx.fillStyle = 'rgba(70,80,90,0.05)';
+  ctx.fillRect(0, 0, size / 2, size);
+  for (let i = 0; i < 60; i++) {
+    ctx.fillStyle = `rgba(60,64,70,${0.012 + 0.02 * ((i * 37) % 10) / 10})`;
+    ctx.fillRect((i * 173) % size, (i * 97) % (size / 2), 3 + ((i * 7) % 9), size);
+  }
+  const seam = (x: number, y: number, w: number, h: number) => {
+    ctx.fillStyle = 'rgba(38,46,54,0.5)';
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = 'rgba(255,255,255,0.6)';
+    ctx.fillRect(x + (w < h ? w : 0), y + (w < h ? 0 : h), w, h);
+  };
+  const rivet = (x: number, y: number) => {
+    ctx.fillStyle = 'rgba(40,48,56,0.32)';
+    ctx.fillRect(x, y, 3, 3);
+  };
+  for (const x of [0, size / 2]) {
+    seam(x, 0, 3, size);
+    for (let y = 6; y < size; y += 20) {
+      rivet(x + 14, y);
+      rivet((x + size - 14) % size, y);
+    }
+  }
+  for (const f of spars) {
+    // Texture rows run from the trailing edge down to the leading edge.
+    const y = (1 - f) * size;
+    seam(0, y, size, 3);
+    for (let x = 6; x < size; x += 20) rivet(x, y - 12);
+  }
+  const map = new CanvasTexture(canvas);
+  map.colorSpace = SRGBColorSpace;
+  map.wrapS = RepeatWrapping;
+  map.repeat.x = 1 / (2 * rib);
+  map.anisotropy = 16;
+  return paint(color, { map, ...extra });
+}
 
 /** Canvas painted in model units, for fuselage liveries. */
 export class SkinPainter {
@@ -68,8 +114,29 @@ export class SkinPainter {
   texture(srgb = true): CanvasTexture {
     const t = new CanvasTexture(this.canvas);
     if (srgb) t.colorSpace = SRGBColorSpace;
-    t.anisotropy = 8;
+    t.anisotropy = 16;
     return t;
+  }
+
+  /** A riveted seam: a fine line with rows of rivets beside it. `k` is the rivet spacing (m). */
+  static seam(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number, k: number) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(24,30,36,0.4)';
+    ctx.lineWidth = k * 0.22;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(24,30,36,0.3)';
+    ctx.lineWidth = k * 0.26;
+    ctx.setLineDash([k * 0.26, k * 0.74]);
+    const l = Math.hypot(x1 - x0, y1 - y0) || 1;
+    const nx = (-(y1 - y0) / l) * k * 0.7, ny = ((x1 - x0) / l) * k * 0.7;
+    ctx.beginPath();
+    ctx.moveTo(x0 + nx, y0 + ny);
+    ctx.lineTo(x1 + nx, y1 + ny);
+    ctx.stroke();
+    ctx.restore();
   }
 }
 

@@ -1,7 +1,7 @@
 /**
  * Procedural aircraft surfaces. Model axes: x right, y up, z aft (nose toward -z), metres.
  */
-import { BufferAttribute, BufferGeometry, DoubleSide, Group, Mesh, Vector3 } from 'three';
+import { BufferAttribute, BufferGeometry, DoubleSide, Group, LatheGeometry, Mesh, Vector2, Vector3 } from 'three';
 import type { Material } from 'three';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
@@ -175,9 +175,11 @@ export function wingPanel(
     ...chord.slice(c0 === 0 ? 1 : 0).map((x): [number, 1 | -1] => [x, -1]),
   ];
   const positions: number[] = [];
+  const uvs: number[] = [];
   for (const span of spans) {
     const s = sectionAt(sections, span);
     for (const [x, side] of ring) {
+      uvs.push(span, x);
       const p = place(kind, s, x, camberLine(x, camber) + side * thickness(x, s.t));
       positions.push(p.x, p.y, p.z);
     }
@@ -201,6 +203,7 @@ export function wingPanel(
   }
   const g = new BufferGeometry();
   g.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3));
+  g.setAttribute('uv', new BufferAttribute(new Float32Array(uvs), 2));
   g.setIndex(index);
   return toCreasedNormals(g, 0.55);
 }
@@ -264,6 +267,17 @@ export function solid(geometry: BufferGeometry, material: Material): Mesh {
   const mesh = new Mesh(geometry, material);
   mesh.castShadow = mesh.receiveShadow = true;
   return mesh;
+}
+
+/** Streamlined body along z with a round nose and a pointed tail, centred at its thickest part. */
+export function teardrop(length: number, radius: number): BufferGeometry {
+  const profile = Array.from({ length: 25 }, (_, i) => {
+    const f = i / 24;
+    // Thickest at a third of the length.
+    const r = f < 0.33 ? Math.sqrt(1 - ((0.33 - f) / 0.33) ** 2) : Math.cos(((f - 0.33) / 0.67) * Math.PI * 0.5) ** 0.85;
+    return new Vector2(Math.max(1e-4, r * radius), (f - 0.33) * length);
+  });
+  return new LatheGeometry(profile, 28).rotateX(Math.PI / 2);
 }
 
 export const twoSided = <T extends Material>(m: T): T => {

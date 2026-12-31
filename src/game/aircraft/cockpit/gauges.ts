@@ -9,7 +9,8 @@ import { DEG } from '../../physics/math';
 import { needleAngle } from './gaugeMath';
 import type { Scale } from './gaugeMath';
 
-const SIZE = 320;
+/** Face resolution (px); painted once, so detail costs only a little memory. */
+const SIZE = 640;
 const FONT = 'Bahnschrift, Arial, sans-serif';
 export const INK = '#f2f2ea';
 
@@ -53,7 +54,7 @@ export function paintFace(draw: (ctx: CanvasRenderingContext2D) => void, size = 
   draw(ctx);
   const t = new CanvasTexture(canvas);
   t.colorSpace = SRGBColorSpace;
-  t.anisotropy = 8;
+  t.anisotropy = 16;
   return t;
 }
 

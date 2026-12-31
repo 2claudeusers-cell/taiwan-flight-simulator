@@ -10,6 +10,10 @@ import type { Enu } from './World';
 /** Size of one noise cell (m). The pattern repeats after 256 cells, about 435 km. */
 const CELL = 1700;
 export const CLOUD_PERIOD = CELL * 256;
+/** The ground pattern repeats after this distance (m): 256 cells of its largest patches. */
+const GROUND_PERIOD = 128 * 256;
+/** Light scattered by clean air (1/m); makes distant hills fade into blue even on the clearest day. */
+const CLEAN_AIR = 1.1e-5;
 
 type Rgb = [number, number, number];
 const mix3 = (a: Rgb, b: Rgb, t: number): Rgb => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
@@ -79,16 +83,26 @@ float noise(vec3 p) {
   return mix(rg.x, rg.y, f.z);
 }
 
-float cloudDensity(vec3 q, bool fine) {
-  float h = (q.z - uCloud.x) / (uCloud.y - uCloud.x);
-  if (h <= 0.0 || h >= 1.0) return 0.0;
+// How far inside a cloud a point is: positive inside, more negative the further away.
+// The octaves are turned against each other by whole-number matrices, which hides the square
+// grid of the noise and still repeats exactly with the cloud pattern.
+float cloudField(vec3 q, float fine) {
+  float h = clamp((q.z - uCloud.x) / (uCloud.y - uCloud.x), 0.0, 1.0);
   vec3 p = q / ${CELL.toFixed(1)};
-  float n = 0.58 * noise(p) + 0.27 * noise(p * 3.0);
+  float n = 0.58 * noise(p) + 0.27 * noise(vec3(3.0 * p.x - p.y, p.x + 3.0 * p.y, 3.2 * p.z));
   // Threshold rises towards the top and at the very base: flat bottoms, rounded heads.
-  float edge = uCloud.z + 0.24 * h * h + 0.3 * (1.0 - smoothstep(0.0, 0.09, h));
-  if (n + 0.15 < edge) return 0.0;
-  n += fine ? 0.1 * noise(p * 8.0) + 0.05 * noise(p * 19.0) : 0.075;
-  return clamp((n - edge) * 5.0, 0.0, 1.0);
+  float edge = uCloud.z + 0.24 * h * h + 0.3 * (1.0 - smoothstep(0.0, 0.12, h));
+  float f = n + 0.075 - edge;
+  if (fine <= 0.0 || f < -0.12) return f;
+  // Folded noise gives the round lumps and sharp creases of cumulus.
+  float a = abs(2.0 * noise(vec3(7.0 * p.x - 4.0 * p.y, 4.0 * p.x + 7.0 * p.y, 8.0 * p.z)) - 1.0);
+  float b = abs(2.0 * noise(vec3(15.0 * p.x - 11.0 * p.y, 11.0 * p.x + 15.0 * p.y, 19.0 * p.z)) - 1.0);
+  return f + fine * (0.17 * a + 0.09 * b - 0.09);
+}
+
+float cloudDensity(vec3 q, float fine) {
+  float d = clamp(cloudField(q, fine) * 6.0, 0.0, 1.0);
+  return d * (0.4 + 0.6 * d);
 }
 `;
 
@@ -109,44 +123,86 @@ void main() {
 
   vec3 sun = normalize(vec3(uSun.xy, max(uSun.z, 0.08)));
   float towards = pow(max(dot(d, sun), 0.0), 6.0);
-  float base = (uCloud.y - uCloud.x) / 16.0;
-  // Interleaved gradient noise hides the steps between samples.
+  // Interleaved gradient noise hides the steps between samples; any 3 x 3 block averages it out.
   float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-  float stepSize = max(base, t * 0.045);
-  t += stepSize * jitter;
+  t += max(35.0, t * 0.02) * jitter;
+  float before = t;
+  bool inside = false;
   vec3 sum = vec3(0.0);
-  // Short steps left; a few more follow the last cloudy sample, so a ray cannot bounce on an edge.
-  int close = 0;
   float through = 1.0;
   for (int i = 0; i < ${steps}; i++) {
     if (t >= end || through < 0.02) break;
-    // Long strides through clear air, short ones inside cloud.
-    float stride = max(base, t * 0.045);
-    stepSize = close > 0 ? stride * 0.36 : stride;
-    vec3 q = vec3(uOrigin + d.xy * t, uAir.x + d.z * t);
-    float density = cloudDensity(q, t < 14000.0);
-    if (density > 0.0 && close == 0) {
-      // Just entered: go back and find the edge with short steps.
-      close = 4;
-      t -= stride * 0.64;
+    float fine = 1.0 - smoothstep(7000.0, 17000.0, t);
+    float f = cloudField(vec3(uOrigin + d.xy * t, uAir.x + d.z * t), fine);
+    if (f <= 0.0) {
+      // The further from a cloud, the longer the stride.
+      inside = false;
+      before = t;
+      t += clamp(-f * 1500.0, max(35.0, t * 0.02), max(180.0, t * 0.07));
       continue;
     }
-    close = density > 0.0 ? 4 : max(close - 1, 0);
-    if (density > 0.0) {
-      float depth = cloudDensity(q + sun * 110.0, false) * 1.0 + cloudDensity(q + sun * 330.0, false) * 1.6;
-      float h = (q.z - uCloud.x) / (uCloud.y - uCloud.x);
-      vec3 colour = mix(uShade * (0.62 + 0.45 * h), uLit * (1.0 + 0.25 * towards), exp(-1.35 * depth));
-      colour = mix(uHaze, colour, hazeTransmittance(dz, t));
-      float a = (1.0 - exp(-density * uCloud.w * stepSize)) * (1.0 - smoothstep(0.65 * FAR, FAR, t));
-      sum += through * a * colour;
-      through *= 1.0 - a;
+    if (!inside) {
+      // Just entered: halve the interval to put the edge where it belongs.
+      inside = true;
+      float a = before, b = t;
+      for (int k = 0; k < 3; k++) {
+        float m = 0.5 * (a + b);
+        if (cloudField(vec3(uOrigin + d.xy * m, uAir.x + d.z * m), fine) > 0.0) b = m; else a = m;
+      }
+      t = b;
     }
+    float stepSize = max(38.0, t * 0.012);
+    vec3 q = vec3(uOrigin + d.xy * t, uAir.x + d.z * t);
+    float density = cloudDensity(q, fine);
+    float depth = cloudDensity(q + sun * 60.0, fine) * 0.6 + cloudDensity(q + sun * 170.0, 0.0) * 1.0 + cloudDensity(q + sun * 400.0, 0.0) * 1.2;
+    float h = (q.z - uCloud.x) / (uCloud.y - uCloud.x);
+    vec3 colour = mix(uShade * (0.7 + 0.4 * h), uLit * (1.0 + 0.25 * towards), exp(-1.25 * depth));
+    colour = mix(uHaze, colour, hazeTransmittance(dz, t));
+    float a = (1.0 - exp(-density * uCloud.w * stepSize)) * (1.0 - smoothstep(0.65 * FAR, FAR, t));
+    sum += through * a * colour;
+    through *= 1.0 - a;
+    before = t;
     t += stepSize;
   }
   out_FragColor = vec4(sum, 1.0 - through);
 }`;
 
+/** Averages whole 3 x 3 blocks of cloud pixels, which removes the sampling pattern completely. */
+const SOFTEN = `
+uniform sampler2D uClouds;
+void main() {
+  ivec2 size = textureSize(uClouds, 0), at = ivec2(gl_FragCoord.xy);
+  vec4 sum = vec4(0.0);
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) sum += texelFetch(uClouds, clamp(at + ivec2(x, y), ivec2(0), size - 1), 0);
+  out_FragColor = sum / 9.0;
+}`;
+
 const COMPOSITE = `${COMMON}
+uniform vec2 uGround;
+// Smooth random value per square metre grid cell on the ground.
+float patches(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return textureLod(uNoise, (i + f + 0.5) / 256.0, 0.0).r - 0.5;
+}
+
+// Uneven growth, wear and dirt that aerial photos are too coarse to show. Each size of patch
+// disappears before it gets smaller than a few pixels, so nothing flickers.
+vec3 groundDetail(vec3 c, vec3 d, float dist) {
+  vec2 g = uGround + d.xy * dist;
+  float pixel = dist * 2.0 * length(uUp) / czm_viewport.w / sqrt(max(abs(d.z), 0.02));
+  float lum = dot(c, vec3(0.3, 0.6, 0.1));
+  float green = smoothstep(0.05, 0.2, (c.g - 0.5 * (c.r + c.b)) / (lum + 0.02));
+  float broad = patches(g / 128.0) * (1.0 - smoothstep(20.0, 60.0, pixel));
+  float middle = patches(g / 16.0 + 31.0) * (1.0 - smoothstep(2.5, 7.0, pixel));
+  float small = patches(g / 2.0 + 77.0) * (1.0 - smoothstep(0.35, 0.9, pixel));
+  float grain = patches(g / 0.25 + 13.0) * (1.0 - smoothstep(0.04, 0.12, pixel));
+  float v = mix(0.08 * broad + 0.08 * middle + 0.04 * small + 0.08 * grain, 0.34 * broad + 0.34 * middle + 0.34 * small + 0.4 * grain, green);
+  c *= 1.0 + v;
+  // Drier and lusher patches.
+  float dry = green * (0.5 * broad + 0.35 * middle);
+  return c * vec3(1.0 + 0.45 * dry, 1.0 + 0.1 * dry, 1.0 - 0.25 * dry);
+}
 uniform sampler2D colorTexture;
 uniform sampler2D uClouds;
 
@@ -157,13 +213,15 @@ void main() {
   vec3 colour = texture(colorTexture, v_textureCoordinates).rgb;
   bool sky = dist < 0.0;
 
+  if (!sky && dist < 9000.0) colour = groundDetail(colour, d, dist);
+
   // Shadows of separate clouds on the ground, traced towards the sun.
   if (!sky && dist < FAR && uCloud.z < 0.9 && uCloud.z > 0.36 && uSun.z > 0.06) {
     float ground = uAir.x + d.z * dist;
     float middle = mix(uCloud.x, uCloud.y, 0.3);
     if (ground < uCloud.x) {
       vec2 at = uOrigin + d.xy * dist + uSun.xy / uSun.z * (middle - ground);
-      float shade = cloudDensity(vec3(at, middle), false);
+      float shade = cloudDensity(vec3(at, middle), 0.0);
       colour *= 1.0 - 0.42 * shade * smoothstep(0.06, 0.25, uSun.z) * (1.0 - smoothstep(0.6 * FAR, FAR, dist));
     }
   }
@@ -173,11 +231,7 @@ void main() {
   vec3 haze = uHaze * (1.0 + 0.2 * pow(max(dot(d, uSun), 0.0), 8.0));
   colour = mix(haze, colour, clear);
 
-  // Four bilinear taps average each 3 x 3 block, which removes the sampling pattern.
-  vec2 texel = 0.75 / vec2(textureSize(uClouds, 0));
-  vec4 cloud = 0.25 * (
-    texture(uClouds, v_textureCoordinates + texel) + texture(uClouds, v_textureCoordinates - texel) +
-    texture(uClouds, v_textureCoordinates + vec2(texel.x, -texel.y)) + texture(uClouds, v_textureCoordinates + vec2(-texel.x, texel.y)));
+  vec4 cloud = texture(uClouds, v_textureCoordinates);
   out_FragColor = vec4(colour * (1.0 - cloud.a) + cloud.rgb, 1.0);
 }`;
 
@@ -220,6 +274,7 @@ export class Atmosphere {
   private readonly lit = new Cartesian3();
   private readonly shade = new Cartesian3();
   private readonly origin = new Cartesian2();
+  private readonly ground = new Cartesian2();
   private readonly cloud = new Cartesian4();
   private readonly air = new Cartesian4();
 
@@ -245,7 +300,10 @@ export class Atmosphere {
           textureScale: resolution,
           uniforms: { ...shared, uLit: () => this.lit, uShade: () => this.shade },
         }),
-        new PostProcessStage({ name: 'tfs_haze', fragmentShader: COMPOSITE, uniforms: { ...shared, uClouds: 'tfs_clouds' } }),
+        new PostProcessStage({ name: 'tfs_soften', fragmentShader: SOFTEN, textureScale: resolution, uniforms: { uClouds: 'tfs_clouds' } }),
+        new PostProcessStage({
+          name: 'tfs_haze', fragmentShader: COMPOSITE, uniforms: { ...shared, uGround: () => this.ground, uClouds: 'tfs_soften' },
+        }),
       ],
     });
     this.scene.postProcessStages.add(this.stage);
@@ -258,6 +316,13 @@ export class Atmosphere {
   /** Colour of the haze as shown on screen, 0..1. */
   get hazeColour(): Rgb {
     return [this.haze.x, this.haze.y, this.haze.z];
+  }
+
+  /** Position of the camera on the grid of the ground pattern (m). */
+  setGround(east: number, north: number) {
+    const wrap = (v: number) => ((v % GROUND_PERIOD) + GROUND_PERIOD) % GROUND_PERIOD;
+    this.ground.x = wrap(east);
+    this.ground.y = wrap(north);
   }
 
   /** Camera in the local east/north/up frame; `east` and `north` locate it on the cloud grid (m). */
@@ -283,6 +348,6 @@ export class Atmosphere {
     // more at dusk to cover the green tint of the globe's horizon.
     // Under a closed deck no sky is left, so the horizon is all haze.
     const onSky = Math.max(0.4 + 0.45 * warm, 0.2 + 0.8 * smoothstep(30000, 8000, w.visibility), smoothstep(0.7, 1, w.coverage));
-    Cartesian4.fromElements(alt, 3.912 / w.visibility, w.hazeHeight, onSky, this.air);
+    Cartesian4.fromElements(alt, 3.912 / w.visibility + CLEAN_AIR, w.hazeHeight, onSky, this.air);
   }
 }

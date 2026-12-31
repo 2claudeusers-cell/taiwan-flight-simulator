@@ -25,7 +25,7 @@ export class Display {
   constructor(
     width: number, height: number, pixelsWide: number, pixelsHigh: number,
     private readonly hz: number, private readonly draw: (ctx: CanvasRenderingContext2D, f: CockpitFrame) => void,
-    resolution = 2,
+    resolution = 2.5,
   ) {
     const canvas = document.createElement('canvas');
     canvas.width = pixelsWide * resolution;
@@ -35,7 +35,7 @@ export class Display {
     this.ctx.scale(resolution, resolution);
     this.texture = new CanvasTexture(canvas);
     this.texture.colorSpace = SRGBColorSpace;
-    this.texture.anisotropy = 8;
+    this.texture.anisotropy = 16;
     this.mesh = new Mesh(new PlaneGeometry(width, height), new MeshBasicMaterial({ map: this.texture, toneMapped: false }));
   }
 

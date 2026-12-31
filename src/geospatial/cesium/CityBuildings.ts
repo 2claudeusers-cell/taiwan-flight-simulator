@@ -5,6 +5,7 @@ import {
 import type { GeometryAttributes, Scene } from 'cesium';
 import { ShapeUtils, Vector2 } from 'three';
 import { gradeTerrain } from '../../game/airport/airports';
+import { insidePolygon } from '../../game/airport/layouts';
 import { City, Kind } from '../../game/city/city';
 import type { Solid } from '../../game/city/city';
 import { fromCity, toCity } from '../../game/city/ground';
@@ -24,7 +25,7 @@ const FOUNDATION = 4;
 const SCALE_X = 6381.9 / 6371, SCALE_Y = 6346.5 / 6371;
 
 /** Rows of the surface shader. */
-const ROOF = 0, TIN = 6, JADE = 7, METAL = 8, DOME = 9;
+const ROOF = 0, TIN = 6, JADE = 7, METAL = 8, DOME = 9, PLAIN = 10, STEEL = 11;
 const FINISH: Record<Finish, number> = { jade: JADE, metal: METAL, dome: DOME, stone: Kind.Public };
 
 /** Indexed faces; the texture coordinate carries metres along the wall, height, style and seed. */
@@ -84,6 +85,51 @@ function addSolid(mesh: Mesh, b: Solid) {
   // Sheet metal roofs are common on low blocks, rare on towers.
   const tin = b.kind === Kind.Industrial || (b.top < 26 && b.kind <= Kind.Apartments && b.seed % 5 < 2);
   mesh.cap(b.p, ground, b.top, tin ? TIN : ROOF, b.seed);
+  if (b.kind !== Kind.Industrial) addRoofline(mesh, b, ground);
+}
+
+/**
+ * Stair heads, plant rooms and water tanks, so that roofs are not bare slabs. OpenStreetMap does
+ * not record them: they are typical, not real, and too small to matter for collisions.
+ */
+function addRoofline(mesh: Mesh, b: Solid, ground: number) {
+  const size = area(b.p);
+  if (size < 60 || b.top < 8) return;
+  const n = b.p.length / 2;
+  let cx = 0, cy = 0, long = 0, ux = 1, uy = 0;
+  for (let i = 0; i < b.p.length; i += 2) {
+    const j = (i + 2) % b.p.length;
+    cx += b.p[i] / n;
+    cy += b.p[i + 1] / n;
+    const dx = b.p[j] - b.p[i], dy = b.p[j + 1] - b.p[i + 1], l = Math.hypot(dx, dy);
+    if (l > long) [long, ux, uy] = [l, dx / l, dy / l];
+  }
+  if (!insidePolygon(b.p, cx, cy)) return;
+  const random = (k: number) => {
+    const v = Math.sin(cx * 12.9898 + cy * 78.233 + k * 37.7) * 43758.5453;
+    return v - Math.floor(v);
+  };
+  let base = b.top;
+  // Towers step back before their top.
+  if (b.top > 55 && size > 350) {
+    const inner = b.p.map((v, i) => (i % 2 ? cy + (v - cy) * 0.74 : cx + (v - cx) * 0.74));
+    base += 3 + 3 * random(1);
+    mesh.walls(inner, inner, ground, b.top, base, PLAIN, b.seed);
+    mesh.cap(inner, ground, base, ROOF, b.seed);
+  }
+  const across = Math.min(14, Math.max(3, Math.sqrt(size) * 0.3));
+  const shift = (random(2) - 0.5) * long * 0.35;
+  const at = (s: number, t: number) => [cx + ux * s - uy * t, cy + uy * s + ux * t];
+  const block = [[-0.5, -0.36], [0.5, -0.36], [0.5, 0.36], [-0.5, 0.36]].flatMap(([s, t]) => at(shift + s * across, t * across));
+  if ([0, 2, 4, 6].some((i) => !insidePolygon(b.p, block[i], block[i + 1]))) return;
+  const top = base + (b.top > 30 ? 3.6 : 2.6);
+  mesh.walls(block, block, ground, base, top, PLAIN, b.seed);
+  mesh.cap(block, ground, top, b.seed % 3 ? ROOF : TIN, b.seed);
+  if (b.kind > Kind.Apartments || random(3) > 0.6) return;
+  const [tx, ty] = at(shift + across * 0.2, 0);
+  const tank = Array.from({ length: 6 }, (_, i) => [tx + 0.85 * Math.cos((i * Math.PI) / 3), ty + 0.85 * Math.sin((i * Math.PI) / 3)]).flat();
+  mesh.walls(tank, tank, ground, top, top + 1.8, STEEL, b.seed);
+  mesh.cap(tank, ground, top + 1.8, STEEL, b.seed);
 }
 
 const area = (p: number[]) => {
@@ -152,8 +198,12 @@ czm_material czm_getMaterial(czm_materialInput i) {
   } else if (style < 8.5) {
     c = vec3(0.60, 0.65, 0.65);
     glow = vec3(0.55, 0.62, 0.60) * 0.35;
-  } else {
+  } else if (style < 9.5) {
     c = vec3(0.72, 0.73, 0.74) * (1.0 - 0.12 * bar(s, 9.0, 0.5));
+  } else if (style < 10.5) {
+    c = mix(tile(r1), vec3(0.62), 0.5);
+  } else {
+    c = mix(vec3(0.50, 0.53, 0.56), sky, 0.45);
   }
   if (style > 0.5) {
     // Single lit windows only while they are larger than a pixel, otherwise their average.
@@ -161,6 +211,9 @@ czm_material czm_getMaterial(czm_materialInput i) {
     float blur = smoothstep(0.35, 0.9, max(fwidth(s) / wide, fwidth(h) / high));
     float on = mix(step(1.0 - share, hash(cell + seed * 7.0)), share, blur);
     float tint = mix(hash(cell * 1.7 + seed), 0.5, blur);
+    // No two windows, balconies or tiled bays weather alike.
+    float bay = mix(hash(vec2(cell.x, seed)), 0.5, blur), floorTone = mix(hash(vec2(seed, cell.y + 40.0)), 0.5, blur);
+    c *= (0.84 + 0.32 * bay) * (0.93 + 0.14 * floorTone) * mix(1.0, 0.7 + 0.6 * tint, pane);
     glow += mix(vec3(1.0, 0.72, 0.42), vec3(0.80, 0.88, 1.0), tint * 0.8) * 0.5 * pane * on;
     // Street light on the lowest floors by night, less sky light there by day.
     glow += vec3(1.0, 0.66, 0.36) * c * 0.42 * exp(-max(h, 0.0) / 7.0);

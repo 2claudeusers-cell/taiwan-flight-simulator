@@ -43,11 +43,26 @@ export function Hud({ game, status }: { game: Game; status: GameStatus }) {
 
   useEffect(() => {
     const c = canvas.current!;
-    const ratio = Math.max(1, window.devicePixelRatio);
-    c.width = PFD_WIDTH * ratio;
-    c.height = PFD_HEIGHT * ratio;
     const ctx = c.getContext('2d')!;
-    ctx.scale(ratio, ratio);
+    // One canvas pixel per screen pixel, whatever the size of the display, browser zoom or monitor.
+    const fit = (width: number, height: number) => {
+      if (!width || !height || (c.width === width && c.height === height)) return;
+      c.width = width;
+      c.height = height;
+      ctx.setTransform(width / PFD_WIDTH, 0, 0, height / PFD_HEIGHT, 0, 0);
+      drawPfd(ctx, game.data, game.cfg);
+    };
+    const observer = new ResizeObserver(([entry]) => {
+      const exact = entry.devicePixelContentBoxSize?.[0];
+      const ratio = window.devicePixelRatio;
+      fit(exact?.inlineSize ?? Math.round(entry.contentRect.width * ratio), exact?.blockSize ?? Math.round(entry.contentRect.height * ratio));
+    });
+    try {
+      observer.observe(c, { box: 'device-pixel-content-box' });
+    } catch {
+      // Safari only reports CSS pixels.
+      observer.observe(c);
+    }
     let last = 0;
     game.onFrame = (g) => {
       if (!g.status.inside) drawPfd(ctx, g.data, g.cfg);
@@ -60,6 +75,7 @@ export function Hud({ game, status }: { game: Game; status: GameStatus }) {
       }
     };
     return () => {
+      observer.disconnect();
       game.onFrame = null;
     };
   }, [game]);

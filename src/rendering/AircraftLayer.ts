@@ -1,6 +1,6 @@
 import {
   ACESFilmicToneMapping, BackSide, Color, DirectionalLight, FogExp2, Mesh, PCFShadowMap, PMREMGenerator, PerspectiveCamera,
-  PlaneGeometry, PointLight, Scene, SRGBColorSpace, ShaderMaterial, ShadowMaterial, SphereGeometry, Vector3, WebGLRenderer,
+  PlaneGeometry, PointLight, Scene, SRGBColorSpace, ShaderChunk, ShaderMaterial, ShadowMaterial, SphereGeometry, Vector3, WebGLRenderer,
 } from 'three';
 import type { WebGLRenderTarget } from 'three';
 import type { AircraftModel } from '../game/aircraft/models/types';
@@ -8,6 +8,13 @@ import type { Quat } from '../game/physics/math';
 import { clamp, smoothstep } from '../game/physics/math';
 import type { Enu } from '../geospatial/cesium/World';
 import { Rain } from './Rain';
+
+// Three.js takes five samples around each point, too few for a wide soft edge without visible grain.
+const FIVE_TAPS = /shadow = \(\s*texture\( shadowMap, vec3\( shadowCoord\.xy \+ vogelDiskSample\( 0[\s\S]*?\) \* 0\.2;/;
+const SHADOWS = ShaderChunk.shadowmap_pars_fragment.replace(FIVE_TAPS, `shadow = 0.0;
+for ( int i = 0; i < SHADOW_TAPS; i ++ ) shadow += texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( i, SHADOW_TAPS, phi ) * radius, shadowCoord.z ) );
+shadow /= float( SHADOW_TAPS );`);
+ShaderChunk.shadowmap_pars_fragment = `#define SHADOW_TAPS 10\n${SHADOWS}`;
 
 /**
  * Transparent Three.js canvas above the globe. It holds the aircraft and its shadow.
@@ -24,6 +31,8 @@ export class AircraftLayer {
   /** Dim cabin light at night. Always in the scene, so switching views does not recompile shaders. */
   private readonly cabinLight = new PointLight('#ffc98f', 0, 3, 2);
   private readonly shadowPlane: Mesh<PlaneGeometry, ShadowMaterial>;
+  /** Softness of the shadow on the ground, in shadow map pixels. */
+  private readonly groundBlur = { value: 2 };
   private readonly pmrem: PMREMGenerator;
   private readonly skyScene = new Scene();
   private readonly skyMaterial: ShaderMaterial;
@@ -49,7 +58,14 @@ export class AircraftLayer {
     this.scene.add(this.sunLight, this.sunLight.target, this.cabinLight, this.rain.object);
     this.scene.fog = this.fog;
 
-    this.shadowPlane = new Mesh(new PlaneGeometry(1, 1), new ShadowMaterial({ opacity: 0.5, depthWrite: false }));
+    this.shadowPlane = new Mesh(new PlaneGeometry(1, 1), new ShadowMaterial({ color: '#0a1420', opacity: 0.5, depthWrite: false }));
+    this.shadowPlane.material.onBeforeCompile = (shader) => {
+      shader.uniforms.groundBlur = this.groundBlur;
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <shadowmap_pars_fragment>',
+        `#define SHADOW_TAPS 28\nuniform float groundBlur;\n${SHADOWS.replaceAll('shadowRadius * texelSize', 'groundBlur * texelSize')}`,
+      );
+    };
     this.shadowPlane.rotation.x = -Math.PI / 2;
     this.shadowPlane.receiveShadow = true;
     this.scene.add(this.shadowPlane);
@@ -113,7 +129,9 @@ export class AircraftLayer {
     });
   }
 
-  setShadowMap(size: number) {
+  setShadowMap(wanted: number) {
+    const size = Math.min(wanted, this.renderer.capabilities.maxTextureSize);
+    this.sunLight.shadow.radius = Math.max(1.5, size / 1100);
     this.renderer.shadowMap.enabled = size > 0;
     this.shadowPlane.visible = size > 0;
     this.sunLight.shadow.mapSize.set(size || 512, size || 512);
@@ -157,11 +175,15 @@ export class AircraftLayer {
     this.sunLight.shadow.camera.far = this.size * 3 + (this.inside ? 0 : drop);
     this.sunLight.shadow.camera.updateProjectionMatrix();
 
+    // The sun is a disc, so an edge blurs with its distance from the ground.
+    const blur = clamp(0.035 + 0.018 * (agl / lit.y), 0.05, this.size * 0.1);
+    this.groundBlur.value = (blur * this.sunLight.shadow.mapSize.x) / (this.size * 1.5);
+
     this.shadowPlane.position.copy(lit).multiplyScalar(-agl / lit.y);
     this.shadowPlane.position.y += 0.04;
     this.shadowPlane.scale.setScalar(this.size * 6);
     // Fades with height, as haze and distance soften real shadows.
-    this.shadowPlane.material.opacity = 0.62 * direct * smoothstep(0.02, 0.2, dir.y) * (1 - smoothstep(150, 900, agl));
+    this.shadowPlane.material.opacity = 0.5 * direct * smoothstep(0.02, 0.2, dir.y) * (1 - smoothstep(150, 900, agl));
     this.shadowPlane.visible = !this.inside && this.renderer.shadowMap.enabled && this.shadowPlane.material.opacity > 0.01;
 
     if (dir.distanceTo(this.environmentSun) < 0.02 && Math.abs(direct - this.environmentDirect) < 0.08) return;

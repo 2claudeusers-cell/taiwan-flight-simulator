@@ -1,7 +1,7 @@
 import {
   Cartesian3, CesiumWidget, Color, Credit, ImageryLayer, Ion, JulianDate, Matrix3, Matrix4,
-  PerspectiveFrustum, Rectangle, Simon1994PlanetaryPositions,
-  TileMapServiceImageryProvider, Transforms, UrlTemplateImageryProvider, buildModuleUrl,
+  PerspectiveFrustum, Simon1994PlanetaryPositions,
+  TileMapServiceImageryProvider, Transforms, buildModuleUrl,
 } from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import type { Quality } from '../../config/settings';
@@ -11,6 +11,7 @@ import { City } from '../../game/city/city';
 import { DEG, smoothstep } from '../../game/physics/math';
 import { WEATHER, sunlight } from '../../game/weather/weather';
 import type { Weather } from '../../game/weather/weather';
+import { Orthophoto } from '../imagery/Orthophoto';
 import { createRunwayImagery } from '../imagery/RunwayImagery';
 import { TerrainSource } from '../terrain/TerrainSource';
 import { AirportBuildings } from './AirportBuildings';
@@ -22,6 +23,9 @@ import { CityBuildings } from './CityBuildings';
 export type Enu = [number, number, number];
 
 const EARTH_RADIUS = 6371000;
+/** Radii of curvature of the ellipsoid at Taiwan's latitude (m). */
+const EAST_RADIUS = 6381900, NORTH_RADIUS = 6346500;
+const PHOTO_GAIN = 1.22;
 const COS_LAT = Math.cos(24 * DEG);
 
 /** Owns the globe: terrain, imagery, runways, sky, sun and clouds. */
@@ -39,7 +43,9 @@ export class World {
   private dark = false;
   private readonly frame = new Matrix4();
   private readonly rotation = new Matrix3();
-  private daylight = 1;
+  private readonly photos: ImageryLayer;
+  /** Not a real value, so that the first frame sets the brightness. */
+  private daylight = -1;
   /** Cloud velocity and how far the clouds have drifted: east, north. */
   private wind = [0, 0];
   private drift = [0, 0];
@@ -65,17 +71,16 @@ export class World {
     scene.globe.dynamicAtmosphereLightingFromSun = true;
     scene.globe.depthTestAgainstTerrain = true;
     scene.globe.baseColor = Color.fromCssColorString('#123a55');
+    // Fog still skips distant detail, but is not drawn: Cesium's own tint turns dark forest into
+    // teal that looks like water. Atmosphere adds haze that matches the weather instead.
     scene.fog.enabled = true;
+    scene.fog.renderable = false;
+    scene.globe.showGroundAtmosphere = false;
 
-    this.widget.imageryLayers.addImageryProvider(
-      new UrlTemplateImageryProvider({
-        url: 'https://wmts.nlsc.gov.tw/wmts/PHOTO2/default/GoogleMapsCompatible/{z}/{y}/{x}',
-        rectangle: Rectangle.fromDegrees(118.1, 21.8, 122.2, 26.4),
-        minimumLevel: 7,
-        maximumLevel: 19,
-        credit: new Credit('正射影像 © 內政部國土測繪中心', true),
-      }),
-    );
+    this.photos = this.widget.imageryLayers.addImageryProvider(new Orthophoto());
+    // The photos have deep blue shadows; soften them to match the lit buildings. (Cesium's gamma
+    // setting would change every layer, so it is not used.)
+    this.photos.saturation = 0.8;
     for (const airport of Object.values(AIRPORTS)) {
       this.widget.imageryLayers.addImageryProvider(createRunwayImagery(airport));
     }
@@ -166,6 +171,9 @@ export class World {
       direction, up, Math.tan(verticalFov / 2) * aspect, Math.tan(verticalFov / 2),
     );
     const eye = offsetPosition(lat, lon, offset[0], offset[1]);
+    // Metres as Cesium's ellipsoid has them, so that the ground pattern does not slide under the camera.
+    const parallel = Math.cos(Math.round(lat / DEG * 5) / 5 * DEG);
+    this.atmosphere.setGround(lon * parallel * EAST_RADIUS + offset[0], lat * NORTH_RADIUS + offset[1]);
     this.lights.update(this.dark, eye.lat, eye.lon, alt + offset[2]);
     this.cityBuildings.update(eye.lat, eye.lon, this.weather.visibility, this.dark);
   }
@@ -178,7 +186,9 @@ export class World {
     if (Math.abs(this.daylight - daylight) > 0.005) {
       this.daylight = daylight;
       const layers = this.widget.imageryLayers;
-      for (let i = 0; i < layers.length; i++) layers.get(i).brightness = daylight;
+      // Less contrast lifts the shadows, which only daylight does.
+      this.photos.contrast = 1 - 0.12 * daylight;
+      for (let i = 0; i < layers.length; i++) layers.get(i).brightness = daylight * (layers.get(i) === this.photos ? PHOTO_GAIN : 1);
     }
     const direct = sunlight(this.weather, 0) * smoothstep(-0.02, 0.1, this.sun[2]);
     const night = 1 - smoothstep(-0.05, 0.12, this.sun[2]);

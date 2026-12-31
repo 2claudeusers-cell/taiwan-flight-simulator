@@ -3,9 +3,9 @@ import {
   MeshStandardMaterial, SRGBColorSpace, SphereGeometry, TorusGeometry, Vector2,
 } from 'three';
 import type { Material } from 'three';
-import { bladeGeometry, controlSurface, deflect, loftFuselage, solid, twoSided, wingPanel } from '../../../rendering/geometry';
+import { bladeGeometry, controlSurface, deflect, loftFuselage, solid, teardrop, twoSided, wingPanel } from '../../../rendering/geometry';
 import type { Hinged, Station, WingSection } from '../../../rendering/geometry';
-import { SkinPainter, lamp, matte, metal, paint } from '../../../rendering/materials';
+import { SkinPainter, lamp, matte, metal, paint, panels } from '../../../rendering/materials';
 import { DEG, approach } from '../../physics/math';
 import { createStraitCockpit } from '../cockpit/straitCockpit';
 import { animateLamps } from './types';
@@ -132,14 +132,30 @@ function livery() {
     if (side === 'right') {
       for (const z of [-8, 5.6]) ctx.strokeRect(z - 0.65, -1.75, 1.3, 1);
     }
-    ctx.strokeStyle = 'rgba(90,100,108,0.22)';
-    ctx.lineWidth = 0.014;
-    ctx.beginPath();
-    for (let z = -11; z < 18; z += 2.6) {
-      ctx.moveTo(z, -3);
-      ctx.lineTo(z, 3);
+    for (let z = -11; z < 18; z += 2.6) SkinPainter.seam(ctx, z, -3, z, 3, 0.06);
+    for (const y of [-1.62, 1.12, 2.3]) SkinPainter.seam(ctx, -13.6, y, 15, y, 0.06);
+    // Radome joint, service hatches and pressure sensors.
+    SkinPainter.seam(ctx, -16.45, -3, -16.45, 3, 0.05);
+    ctx.strokeStyle = 'rgba(70,80,88,0.55)';
+    ctx.lineWidth = 0.018;
+    for (const [z, y, w, h] of [[-14.2, -0.9, 0.5, 0.35], [-10.4, -1.35, 0.45, 0.45], [-5.2, -1.4, 0.6, 0.3], [9.4, -0.9, 0.5, 0.5], [14.2, 0.4, 0.45, 0.3]]) {
+      rounded(ctx, z, y, w, h, 0.05);
+      ctx.stroke();
     }
-    ctx.stroke();
+    ctx.fillStyle = '#7d868c';
+    for (const [z, y] of [[-15.1, 0.05], [-14.9, -0.35], [-13.95, 0.3]]) {
+      ctx.beginPath();
+      ctx.arc(z, y, 0.05, 0, 7);
+      ctx.fill();
+    }
+    // Door handles and the light soiling along the belly.
+    ctx.fillStyle = '#8c959b';
+    for (const z of [-13.32, 11.88]) ctx.fillRect(z, -0.02, 0.2, 0.06);
+    const grime = ctx.createLinearGradient(0, -3.1, 0, -1.7);
+    grime.addColorStop(0, 'rgba(70,72,72,0.3)');
+    grime.addColorStop(1, 'rgba(70,72,72,0)');
+    ctx.fillStyle = grime;
+    ctx.fillRect(-10, -3.2, 26, 1.5);
 
     ctx.fillStyle = '#10161b';
     ctx.strokeStyle = '#8c959b';
@@ -184,8 +200,11 @@ export function createStrait200(): AircraftModel {
   const root = new Group();
   const white = twoSided(paint('#f5f6f6'));
   const grey = twoSided(paint('#c3c9cd', { roughness: 0.45, clearcoat: 0.4 }));
+  const greySkin = twoSided(panels('#c3c9cd', 0.8, [0.15, 0.4, 0.62], { roughness: 0.45, clearcoat: 0.4 }));
+  const whiteSkin = twoSided(panels('#f5f6f6', 0.7, [0.15, 0.45]));
+  const deepSkin = twoSided(panels(DEEP, 0.9, [0.2, 0.5]));
+  const tealSkin = twoSided(panels(TEAL, 0.9, []));
   const teal = twoSided(paint(TEAL));
-  const deep = twoSided(paint(DEEP));
   const steel = twoSided(metal('#c8cdd1', 0.18));
   const hot = twoSided(metal('#77706a', 0.42));
   const dark = twoSided(matte('#16191c'));
@@ -195,10 +214,39 @@ export function createStrait200(): AircraftModel {
   root.add(body);
 
   // Wing-body fairing.
-  const fairing = solid(new SphereGeometry(1, 40, 24), grey);
-  fairing.scale.set(2.02, 0.95, 5.6);
-  fairing.position.set(0, -1.42, 0.2);
-  root.add(fairing);
+  const fairing = loftFuselage([
+    { z: -6.6, y: -1.5, w: 0.3, top: 0.2, bottom: 0.3, n: 2.2 },
+    { z: -5.6, y: -1.42, w: 1.2, top: 0.4, bottom: 0.72, n: 2.4 },
+    { z: -3.6, y: -1.34, w: 1.98, top: 0.62, bottom: 0.98, n: 2.8 },
+    { z: 0.5, y: -1.32, w: 2.12, top: 0.66, bottom: 1.04, n: 3 },
+    { z: 3.6, y: -1.34, w: 2.04, top: 0.62, bottom: 0.98, n: 2.8 },
+    { z: 6.2, y: -1.42, w: 1.3, top: 0.42, bottom: 0.7, n: 2.4 },
+    { z: 7.6, y: -1.5, w: 0.25, top: 0.2, bottom: 0.3, n: 2.2 },
+  ], { around: 48, along: 40 });
+  root.add(solid(fairing.skin, grey));
+
+  /** Small streamlined cover; `squash` flattens its height. */
+  const pod = (length: number, radius: number, x: number, y: number, z: number, m: Material, squash = 1) => {
+    const mesh = solid(teardrop(length, radius), m);
+    mesh.scale.y = squash;
+    mesh.position.set(x, y, z);
+    root.add(mesh);
+    return mesh;
+  };
+  const strip = (w: number, h: number, d: number, x: number, y: number, z: number, m: Material) => {
+    const mesh = solid(new BoxGeometry(w, h, d), m);
+    mesh.position.set(x, y, z);
+    root.add(mesh);
+    return mesh;
+  };
+  // Blade antennas, satellite dome, drain mast, and the exhaust of the auxiliary power unit.
+  for (const [y, z] of [[2.12, -8.5], [2.12, 3.2], [-2.12, -9.2]]) strip(0.035, 0.34, 0.3, 0, y, z, white).rotation.x = y > 0 ? -0.45 : 0.45;
+  pod(2.6, 0.36, 0, 1.96, 6.2, white, 0.62);
+  strip(0.05, 0.22, 0.16, 0.5, -2.0, 9.4, steel);
+  const exhaust = solid(new CylinderGeometry(0.17, 0.2, 0.3, 24, 1, true), hot);
+  exhaust.rotation.x = Math.PI / 2;
+  exhaust.position.set(0, 1.33, 20.05);
+  root.add(exhaust);
 
   const flaps: Hinged[] = [];
   const ailerons: Hinged[] = [];
@@ -208,27 +256,24 @@ export function createStrait200(): AircraftModel {
   const engines: Group[] = [];
   for (const kind of ['right', 'left'] as const) {
     const sign = kind === 'right' ? 1 : -1;
-    root.add(solid(wingPanel(kind, WING, 0, 16.3, 0, 0.74), grey));
+    root.add(solid(wingPanel(kind, WING, 0, 16.3, 0, 0.74), greySkin));
     // Polished leading edge.
     root.add(solid(wingPanel(kind, WING.map((s) => ({ ...s, z: s.z - 0.012, t: s.t * 1.012 })), 2, 16.3, 0, 0.045), steel));
     for (const [a, b] of [[0, 2.15], [5.75, 6.15], [11.7, 12.0], [15.6, 16.3]]) {
-      root.add(solid(wingPanel(kind, WING, a, b, 0.74, 1), grey));
+      root.add(solid(wingPanel(kind, WING, a, b, 0.74, 1), greySkin));
     }
     root.add(solid(wingPanel(kind, WINGLET, 16.3, 17.15, 0, 1), teal));
     for (const [a, b] of [[2.17, 5.73], [6.17, 11.68]]) {
-      const f = controlSurface(kind, WING, a, b, 0.745, grey);
+      const f = controlSurface(kind, WING, a, b, 0.745, greySkin);
       flaps.push(f);
       root.add(f.group);
       // Flap track fairings.
       for (const at of [a + (b - a) * 0.3, a + (b - a) * 0.8]) {
-        const pod = solid(new SphereGeometry(1, 16, 10), grey);
         const f01 = (at - 1.9) / 14.4;
-        pod.scale.set(0.13, 0.17, 1.15);
-        pod.position.set(sign * at, -1.38 + at * 0.082, at < 6 ? 2.6 : 2.0 + (at - 6) * 0.29 + f01 * 0.3);
-        root.add(pod);
+        pod(2.7, 0.17, sign * at, -1.38 + at * 0.082, (at < 6 ? 2.6 : 2.0 + (at - 6) * 0.29 + f01 * 0.3) - 0.45, grey, 1.15);
       }
     }
-    const aileron = controlSurface(kind, WING, 12.02, 15.58, 0.745, grey);
+    const aileron = controlSurface(kind, WING, 12.02, 15.58, 0.745, greySkin);
     ailerons.push(aileron);
     root.add(aileron.group);
 
@@ -248,11 +293,16 @@ export function createStrait200(): AircraftModel {
       spoilers.push({ mesh: hinge, side: sign });
     }
 
-    root.add(solid(wingPanel(kind, TAIL, 0, 6.4, 0, 0.7, 0), white));
-    const elevator = controlSurface(kind, TAIL, 1.0, 6.3, 0.705, white, 0);
+    root.add(solid(wingPanel(kind, TAIL, 0, 6.4, 0, 0.7, 0), whiteSkin));
+    const elevator = controlSurface(kind, TAIL, 1.0, 6.3, 0.705, whiteSkin, 0);
     elevators.push(elevator);
     root.add(elevator.group);
 
+    // Thickened wing root that blends into the fairing, pitot probes and static wicks.
+    const root0 = { span: 1.55, y: -1.2, z: -4.55, chord: 8.3, t: 0.2 }, root1 = { span: 2.75, y: -1.142, z: -3.15, chord: 6.44, t: 0.138 };
+    root.add(solid(wingPanel(kind, [root0, root1], 1.55, 2.75, 0, 0.74), grey));
+    pod(0.34, 0.03, sign * 1.52, -0.35, -15.15, steel);
+    for (const at of [12.6, 13.6, 14.6, 15.4]) strip(0.012, 0.012, 0.28, sign * at, -0.92 + (at - 6) * 0.0893, 3.25 + (at - 6) * 0.243, dark);
     // Engine nacelle.
     const nacelle = new Group();
     nacelle.position.set(sign * 5.8, -2.22, -5.1);
@@ -265,6 +315,16 @@ export function createStrait200(): AircraftModel {
     lathe([[0.02, 0.9], [0.0, 0.95], [0.04, 1.0], [0.16, 1.06], [0.3, 1.09]], steel);
     lathe([[0.3, 1.09], [0.8, 1.14], [1.6, 1.13], [2.5, 1.03], [3.15, 0.9], [3.16, 0.86], [2.6, 0.9]], teal);
     lathe([[0.02, 0.9], [0.25, 0.86], [0.75, 0.88]], grey);
+    // Cowling joints and the small fin that steadies the airflow over the wing.
+    for (const [z, r] of [[1.05, 1.143], [2.2, 1.072]]) {
+      const joint = solid(new TorusGeometry(r, 0.008, 6, 64), dark);
+      joint.position.z = z;
+      nacelle.add(joint);
+    }
+    const strake = solid(new BoxGeometry(0.34, 0.025, 0.9), teal);
+    strake.position.set(-sign * 0.95, 0.78, 1.0);
+    strake.rotation.z = -sign * 0.72;
+    nacelle.add(strake);
     lathe([[2.4, 0.66], [3.2, 0.62], [3.8, 0.48], [4.15, 0.38], [4.15, 0.35], [3.7, 0.38]], hot);
     lathe([[3.6, 0.3], [4.2, 0.2], [4.7, 0.02]], hot);
     lathe([[0.95, 0.02], [0.95, 0.88]], dark);
@@ -292,8 +352,8 @@ export function createStrait200(): AircraftModel {
     root.add(pylon);
   }
 
-  root.add(solid(wingPanel('fin', FIN, 1.3, 8.3, 0, 0.7, 0), deep));
-  const rudder = controlSurface('fin', FIN, 2.3, 8.2, 0.705, teal, 0);
+  root.add(solid(wingPanel('fin', FIN, 1.3, 8.3, 0, 0.7, 0), deepSkin));
+  const rudder = controlSurface('fin', FIN, 2.3, 8.2, 0.705, tealSkin, 0);
   root.add(rudder.group);
 
   // Landing gear.
@@ -307,7 +367,17 @@ export function createStrait200(): AircraftModel {
       const hub = solid(new CylinderGeometry(r * 0.5, r * 0.5, w * 0.9, 24), steel);
       hub.rotation.z = Math.PI / 2;
       hub.position.x = x;
-      g.add(tyre, hub);
+      // Rim, hub cap and brake pack.
+      const rim = solid(new TorusGeometry(r * 0.47, r * 0.035, 8, 32), white);
+      rim.rotation.y = Math.PI / 2;
+      rim.position.x = x + Math.sign(x) * w * 0.44;
+      const cap = solid(new CylinderGeometry(r * 0.17, r * 0.2, w * 1.02, 18), dark);
+      cap.rotation.z = Math.PI / 2;
+      cap.position.x = x;
+      const brake = solid(new CylinderGeometry(r * 0.42, r * 0.42, w * 0.35, 22), dark);
+      brake.rotation.z = Math.PI / 2;
+      brake.position.x = x - Math.sign(x) * w * 0.5;
+      g.add(tyre, hub, rim, cap, brake);
     }
     const axle = solid(new CylinderGeometry(0.06, 0.06, gap * 2, 12), steel);
     axle.rotation.z = Math.PI / 2;
@@ -328,8 +398,31 @@ export function createStrait200(): AircraftModel {
     const brace = solid(new CylinderGeometry(thick * 0.4, thick * 0.4, length * 0.75, 10), steel);
     brace.position.set(0, -length * 0.33, -length * 0.2);
     brace.rotation.x = 0.55;
+    // Collar, scissor links, hydraulic line and side stay.
+    const collar = solid(new CylinderGeometry(thick * 1.25, thick * 1.25, thick * 0.9, 18), steel);
+    collar.position.y = -length * 0.61;
+    const link = (y0: number, z0: number, y1: number, z1: number, parent: Group) => {
+      const l = Math.hypot(y1 - y0, z1 - z0);
+      const bar = solid(new BoxGeometry(thick * 1.1, l, thick * 0.28), steel);
+      bar.position.set(0, (y0 + y1) / 2, (z0 + z1) / 2);
+      bar.rotation.x = Math.atan2(z0 - z1, y0 - y1);
+      parent.add(bar);
+    };
+    link(-length * 0.58, thick, -length * 0.74, thick * 3.2, pivot);
+    link(-length * 0.74, thick * 3.2, -length * 0.93, thick * 0.8, strut);
+    const line = solid(new CylinderGeometry(thick * 0.1, thick * 0.1, length * 0.6, 6), dark);
+    line.position.set(thick * 0.75, -length * 0.33, -thick * 0.8);
+    if (x) {
+      const stay = solid(new CylinderGeometry(thick * 0.42, thick * 0.42, length * 0.72, 12), steel);
+      stay.position.set(-Math.sign(x) * length * 0.2, -length * 0.26, 0);
+      stay.rotation.z = -Math.sign(x) * 0.62;
+      // Door panel that travels with the leg.
+      const cover = solid(new BoxGeometry(0.035, length * 0.62, 0.95), white);
+      cover.position.set(Math.sign(x) * thick * 2.1, -length * 0.36, 0);
+      pivot.add(stay, cover);
+    }
     strut.add(inner, wheels);
-    pivot.add(outer, brace, strut);
+    pivot.add(outer, brace, strut, collar, line);
     root.add(pivot);
     return { pivot, strut };
   };
