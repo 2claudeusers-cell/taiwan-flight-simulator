@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import { AIRPORTS } from '../../game/airport/airports';
+import { hintFor } from '../../game/controls/store';
 import type { Game } from '../../game/Game';
 import type { NavInfo } from '../../game/navigation/navigation';
 import { ReliefTiles } from './ReliefTiles';
@@ -109,7 +110,7 @@ export function MapPanel({ game }: { game: Game }) {
     <section className="map" aria-label="地圖" onMouseDown={(e) => e.preventDefault()}>
       <header>
         <div><b>{title}</b><span>{summary(nav)}</span></div>
-        <button aria-label="關閉地圖" title="關閉地圖（M）" onClick={() => game.toggleMap()}>✕</button>
+        <button aria-label="關閉地圖" title={`關閉地圖（${hintFor('map')}）`} onClick={() => game.toggleMap()}>✕</button>
       </header>
       <div className="map-body">
         <canvas

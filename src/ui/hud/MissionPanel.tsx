@@ -1,4 +1,5 @@
 import type { AircraftConfig } from '../../game/aircraft/config';
+import { hintFor } from '../../game/controls/store';
 import type { Guidance, MissionResult, MissionRun } from '../../game/missions/MissionRun';
 import type { FlightData } from '../../game/physics/FlightModel';
 
@@ -43,15 +44,17 @@ export function MissionPanel({ run, data }: { run: MissionRun; data: FlightData 
 
 /** Next useful action in a mission, or null to fall back on the general hints. */
 export function missionHint(run: MissionRun, d: FlightData, cfg: AircraftConfig): string | null {
-  if (run.touchdown && d.onGround) return d.throttle > 0.05 ? '按住 F 收油門，按住空白鍵煞車' : '按住空白鍵煞車，停住就完成任務';
+  if (run.touchdown && d.onGround) return d.throttle > 0.05
+    ? `按住 ${hintFor('throttleDown')} 收油門，按住 ${hintFor('brake')} 煞車`
+    : `按住 ${hintFor('brake')} 煞車，停住就完成任務`;
   if (d.onGround) return null;
   const g = run.guidance(d);
   if (!g.landing || g.distance > 7000) return null;
-  if (d.aglFt < (cfg.id === 'swallow' ? 25 : 60)) return '收油門（F），輕輕拉桿（S）放慢下沉';
-  if (cfg.gear.retractable && d.gear < 0.1) return '按 G 放下起落架';
-  if (d.iasKt > cfg.speeds.approach + 25) return `按住 F 收油門，減速到 ${cfg.speeds.approach} 節`;
-  if (d.flaps < 0.99 && g.distance < 3000) return '按 X 放襟翼，降低落地速度';
-  if (d.iasKt < cfg.speeds.approach - 6) return '速度太慢，按 R 加油門';
+  if (d.aglFt < (cfg.id === 'swallow' ? 25 : 60)) return `收油門（${hintFor('throttleDown')}），輕輕拉桿（${hintFor('pitchUp')}）放慢下沉`;
+  if (cfg.gear.retractable && d.gear < 0.1) return `按 ${hintFor('gear')} 放下起落架`;
+  if (d.iasKt > cfg.speeds.approach + 25) return `按住 ${hintFor('throttleDown')} 收油門，減速到 ${cfg.speeds.approach} 節`;
+  if (d.flaps < 0.99 && g.distance < 3000) return `按 ${hintFor('flapsDown')} 放襟翼，降低落地速度`;
+  if (d.iasKt < cfg.speeds.approach - 6) return `速度太慢，按 ${hintFor('throttleUp')} 加油門`;
   return null;
 }
 

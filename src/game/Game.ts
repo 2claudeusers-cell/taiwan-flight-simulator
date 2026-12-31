@@ -165,6 +165,7 @@ export class Game {
     if (mission) missionSpawn(flight, mission);
     this.world.gates.set(mission ? mission.gates.map((g, i) => ({ ...g, heading: gateHeading(mission, i) })) : []);
     this.data = flight.data();
+    this.controls!.reset();
     this.trail.clear();
     this.sound.reset();
     this.camera.reset(start.heading);
@@ -323,6 +324,7 @@ export class Game {
   /** One frame: input, physics, camera, globe, aircraft, HUD. */
   tick(dt: number) {
     const { flight, world, layer } = this;
+    this.controls!.poll();
     const flying = this.status.phase === 'flying';
     if (flying) {
       this.controls!.update(dt);

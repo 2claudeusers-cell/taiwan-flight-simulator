@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { QUALITY } from '../../config/settings';
 import type { FlightSettings, QualityId } from '../../config/settings';
@@ -7,10 +7,12 @@ import type { AircraftId } from '../../game/aircraft/config';
 import { AIRPORTS } from '../../game/airport/airports';
 import type { AirportId } from '../../game/airport/airports';
 import { LAYOUTS } from '../../game/airport/layouts';
-import { KEY_HELP } from '../../game/controls/Controls';
+import { keyHelp } from '../../game/controls/bindings';
+import { controls } from '../../game/controls/store';
 import { MISSIONS, missionById } from '../../game/missions/missions';
 import { WEATHER, sunTimes, visibilityText } from '../../game/weather/weather';
 import type { WeatherId } from '../../game/weather/weather';
+import { ControlsPanel } from './ControlsPanel';
 import { Hangar } from './Hangar';
 import { MissionList } from './MissionList';
 import { ScrollHint } from './ScrollHint';
@@ -42,6 +44,8 @@ export function MainMenu({ settings: s, onChange, onStart }: Props) {
   // A mission brings its own aircraft; the pilot's choice for free flight stays as it was.
   const aircraft = mission?.aircraft ?? s.aircraft;
   const cfg = AIRCRAFT[aircraft];
+  const { keys } = useSyncExternalStore(controls.subscribe, controls.get);
+  const [setup, setSetup] = useState(false);
   const options = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLParagraphElement>(null);
   const specs: [string, string][] = [
@@ -155,16 +159,18 @@ export function MainMenu({ settings: s, onChange, onStart }: Props) {
           <details>
             <summary>操作說明</summary>
             <dl className="keys">
-              {KEY_HELP.map(([key, action]) => <div key={key}><dt>{key}</dt><dd>{action}</dd></div>)}
+              {keyHelp(keys).map(([key, action]) => <div key={key}><dt>{key}</dt><dd>{action}</dd></div>)}
             </dl>
           </details>
           <p className="legal" ref={end}>娛樂用途，不可用於真實飛行訓練或導航。</p>
         </div>
         <div className="launch">
           <ScrollHint list={options} end={end} what={mission ? '任務' : '設定'} />
+          <button className="secondary" onClick={() => setSetup(true)}>操控設定（按鍵、搖桿、手把）</button>
           <button className="start" onClick={onStart}>{mission ? '開始任務' : '開始飛行'}</button>
         </div>
       </section>
+      {setup && <ControlsPanel onClose={() => setSetup(false)} />}
     </main>
   );
 }
