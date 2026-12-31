@@ -5,6 +5,7 @@ import { AIRCRAFT } from '../../game/aircraft/config';
 import type { AircraftId } from '../../game/aircraft/config';
 import { AIRPORTS } from '../../game/airport/airports';
 import type { AirportId } from '../../game/airport/airports';
+import { LAYOUTS } from '../../game/airport/layouts';
 import { KEY_HELP } from '../../game/controls/Controls';
 import { WEATHER, sunTimes, visibilityText } from '../../game/weather/weather';
 import type { WeatherId } from '../../game/weather/weather';
@@ -66,7 +67,10 @@ export function MainMenu({ settings: s, onChange, onStart }: Props) {
       <section className="setup">
         <h2>飛行設定</h2>
         <Field label="機場">
-          <select value={s.airport} onChange={(e) => set({ airport: e.target.value as AirportId, runway: 0, end: 0 })}>
+          <select value={s.airport} onChange={(e) => {
+              const airport = e.target.value as AirportId;
+              set({ airport, runway: 0, end: 0, start: s.start === 'ramp' && !LAYOUTS[airport] ? 'runway' : s.start });
+            }}>
             {Object.values(AIRPORTS).map((a) => <option key={a.id} value={a.id}>{a.name}（{a.id}）</option>)}
           </select>
         </Field>
@@ -86,6 +90,7 @@ export function MainMenu({ settings: s, onChange, onStart }: Props) {
         <Field label="起始狀態">
           <select value={s.start} onChange={(e) => set({ start: e.target.value as FlightSettings['start'] })}>
             <option value="runway">跑道頭起飛</option>
+            {LAYOUTS[s.airport] && <option value="ramp">停機坪，自行滑行到跑道</option>}
             <option value="air">空中，高度約 3,000 呎</option>
           </select>
         </Field>

@@ -1,4 +1,5 @@
 import type { AircraftConfig, ContactPoint } from '../aircraft/config';
+import type { ObstacleTest } from '../airport/obstacles';
 import { aeroForces, engineSpeed, stallAngle, thrust } from './aero';
 import type { AeroResult, Surfaces } from './aero';
 import { FlightAssist } from './assist';
@@ -13,6 +14,8 @@ import {
 export const FIXED_DT = 1 / 120;
 const EARTH_RADIUS = 6371000;
 const BODY_CONTACT_SPEED = 4;
+/** No building is taller than this above the airport (m). */
+const OBSTACLE_CEILING = 100;
 
 /** Terrain height above sea level (m) at a position in radians. */
 export type GroundHeight = (lat: number, lon: number) => number;
@@ -116,7 +119,8 @@ export class FlightModel {
   private groundAlt = 0;
   private windSpeed = 0;
 
-  constructor(readonly cfg: AircraftConfig, private readonly ground: GroundHeight = () => 0) {
+  constructor(readonly cfg: AircraftConfig, private readonly ground: GroundHeight = () => 0,
+    private readonly hitsBuilding: ObstacleTest = () => false) {
     this.assist = new FlightAssist(cfg);
     this.fuel = cfg.startFuel;
     this.aero = aeroForces(cfg, [0, 0, 0], [0, 0, 0], this.surfaces, isa(0));
@@ -303,6 +307,10 @@ export class FlightModel {
     const { cfg } = this;
     this.groundAlt = this.ground(this.lat, this.lon);
     this.onGround = false;
+    if (this.alt - this.groundAlt < OBSTACLE_CEILING && this.cfg.airframe.some(({ pos }) => this.touchesBuilding(pos))) {
+      this.crashed = '撞上建築物';
+      return;
+    }
     // Skip per-wheel work when clearly airborne.
     if (this.alt - this.groundAlt > cfg.aero.b + 20) return;
 
@@ -323,6 +331,11 @@ export class FlightModel {
       const n = Math.max(0, cfg.gear.points[1].k * depth + cfg.gear.points[1].d * velNed[2]);
       this.applyGroundForce(point.pos, normal, n, [0, 0, 0], force, moment);
     }
+  }
+
+  private touchesBuilding(pos: Vec3) {
+    const [n, e, d] = rotate(this.q, pos);
+    return this.hitsBuilding(this.lat + n / EARTH_RADIUS, this.lon + e / (EARTH_RADIUS * Math.cos(this.lat)), this.alt - d);
   }
 
   /** Ground clearance and velocity of a body-fixed point. */

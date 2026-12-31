@@ -73,6 +73,21 @@ npm run preview
 
 **幀節奏：** GPU 滿載時，更新螢幕貼圖必須等佇列中的畫面全部完成，造成卡頓。因此上一幀還沒畫完時不送出新的一幀（`AircraftLayer.busy`），客機每幀最多更新一個螢幕。
 
+## 機場
+
+`src/game/airport/layouts/*.json` 是機場平面圖（以公尺為單位，x 向東、y 向北），畫面、物理和路線規劃共用同一份。目前有松山與桃園；清泉崗和高雄只有跑道。
+
+| 部分 | 做法 |
+| --- | --- |
+| 整地 | `gradeTerrain` 把跑道、滑行道、停機坪和建築的凸包整平到公布的跑道標高，向外 570 公尺內漸變到自然地形 |
+| 鋪面與標線 | `layoutPaint.ts` 即時畫成地圖圖磚，貼在地形上，不會與地面交錯閃爍 |
+| 建築 | `AirportBuildings.ts` 由輪廓產生網格，每座機場一次繪製。窗戶、門和夜間燈光在著色器中計算，沒有貼圖檔 |
+| 燈光 | `AirportLights.ts`：跑道、進場、滑行道燈在夜間或能見度低於 8 公里時亮起；PAPI 依觀看角度變色，白天也亮 |
+| 滑行路線 | `taxi.ts` 用最短路徑從停機坪找到跑道頭，避開跑道本身，以綠燈顯示 |
+| 碰撞 | `obstacles.ts` 檢查機身端點是否進入建築或空橋的輪廓與高度範圍；空橋下方可以通過 |
+
+簡化：建築不在地面投影（只有貼地的柔和陰影）；飛機在 Three.js 層，所以不會被建築遮住；沒有其他飛機、車輛和地勤。
+
 ## 天氣
 
 `src/game/weather/weather.ts` 定義七種天氣，是畫面與物理共用的唯一來源。日出、日落時間依當天日期計算。
@@ -97,5 +112,5 @@ src/geospatial     cesium、terrain、imagery
 src/rendering      Three.js 圖層、造型工具、材質、動態解析度
 src/ui             menus、hud
 src/tests          自動測試
-scripts            test-pilot.js：在瀏覽器中以鍵盤事件自動試飛；show-weather.js：切換天氣供檢查
+scripts            test-pilot.js：在瀏覽器中以鍵盤事件自動試飛；show-weather.js：切換天氣供檢查；import-airport.mjs：轉換機場圖資
 ```

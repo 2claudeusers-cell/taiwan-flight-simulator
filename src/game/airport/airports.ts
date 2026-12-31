@@ -1,4 +1,5 @@
 import { DEG, lerp, smoothstep } from '../physics/math';
+import { LAYOUTS } from './layouts';
 
 const EARTH_RADIUS = 6371000;
 const FT = 0.3048;
@@ -75,6 +76,12 @@ export const AIRPORTS: Record<AirportId, Airport> = {
   },
 };
 
+/** Local metres of an airport (x east, y north) to a position in radians. */
+export function layoutPosition(id: AirportId, x: number, y: number) {
+  const [lat, lon] = LAYOUTS[id]!.origin;
+  return offsetPosition(lat * DEG, lon * DEG, x, y);
+}
+
 export const RUNWAYS = Object.values(AIRPORTS).flatMap((a) => a.runways);
 
 /** Position in runway axes: metres along from the first end, and to the right of the centreline. */
@@ -88,39 +95,91 @@ const FLAT_MARGIN = 120;
 const BLEND = 450;
 const REACH = FLAT_MARGIN + BLEND;
 
+type Point = [number, number];
+
+/** Convex hull, counter-clockwise (monotone chain). */
+export function convexHull(points: Point[]): Point[] {
+  const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const half = (list: Point[]) => {
+    const out: Point[] = [];
+    for (const p of list) {
+      while (out.length > 1) {
+        const [a, b] = out.slice(-2);
+        if ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 0) break;
+        out.pop();
+      }
+      out.push(p);
+    }
+    return out.slice(0, -1);
+  };
+  return [...half(sorted), ...half(sorted.reverse())];
+}
+
+/** Distance from a point to a convex polygon; 0 inside. */
+function distanceToHull(hull: Point[], x: number, y: number): number {
+  let best = Infinity;
+  for (let i = 0; i < hull.length; i++) {
+    const [ax, ay] = hull[i];
+    const [bx, by] = hull[(i + 1) % hull.length];
+    const dx = bx - ax, dy = by - ay;
+    if (dx * (y - ay) - dy * (x - ax) >= 0) continue;
+    const t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)));
+    best = Math.min(best, Math.hypot(x - ax - dx * t, y - ay - dy * t));
+  }
+  return best === Infinity ? 0 : best;
+}
+
+/** The levelled ground of each airport: everything between its runways, taxiways, aprons and buildings. */
+const ZONES = Object.values(AIRPORTS).map(({ id, runways }) => {
+  const layout = LAYOUTS[id];
+  const { lat, lon } = layout ? { lat: layout.origin[0] * DEG, lon: layout.origin[1] * DEG } : runways[0].ends[0];
+  const points: Point[] = [];
+  for (const r of runways) {
+    const s = Math.sin(r.heading), c = Math.cos(r.heading);
+    for (const end of r.ends) {
+      const [x, y] = localOffset(lat, lon, end.lat, end.lon);
+      for (const side of [-1, 1]) points.push([x + (side * c * r.width) / 2, y - (side * s * r.width) / 2]);
+    }
+  }
+  if (layout) {
+    const paths = [...layout.taxiways.map((t) => t.p), ...layout.aprons, ...layout.buildings.map((b) => b.p)];
+    for (const p of paths) for (let i = 0; i < p.length; i += 2) points.push([p[i], p[i + 1]]);
+  }
+  const hull = convexHull(points);
+  const xs = hull.map((p) => p[0]), ys = hull.map((p) => p[1]);
+  const low = offsetPosition(lat, lon, Math.min(...xs) - REACH, Math.min(...ys) - REACH);
+  const high = offsetPosition(lat, lon, Math.max(...xs) + REACH, Math.max(...ys) + REACH);
+  return { lat, lon, hull, runways, west: low.lon, south: low.lat, east: high.lon, north: high.lat };
+});
+
 /** True if a box (radians) could be affected by airport grading. */
 export function touchesAirport(west: number, south: number, east: number, north: number): boolean {
-  const pad = (REACH + 100) / EARTH_RADIUS;
-  return RUNWAYS.some(({ ends: [a, b] }) =>
-    Math.min(a.lon, b.lon) - pad * 1.2 < east && Math.max(a.lon, b.lon) + pad * 1.2 > west &&
-    Math.min(a.lat, b.lat) - pad < north && Math.max(a.lat, b.lat) + pad > south);
+  return ZONES.some((z) => z.west < east && z.east > west && z.south < north && z.north > south);
 }
 
 /**
- * Grades raw terrain to the published runway elevations. Global elevation data is
- * too coarse for a smooth runway, so terrain blends into the runway plane nearby.
+ * Grades raw terrain to the published runway elevations. Global elevation data is too
+ * coarse for smooth pavement, so airport ground is levelled and blends into the terrain around it.
  */
 export function gradeTerrain(lat: number, lon: number, natural: number): number {
-  let sum = 0;
-  let weights = 0;
-  let strongest = 0;
-  for (const r of RUNWAYS) {
-    if (Math.abs(lat - r.ends[0].lat) > 0.002 || Math.abs(lon - r.ends[0].lon) > 0.002) continue;
-    const [along, across] = runwayCoords(r, lat, lon);
-    const outside = Math.hypot(
-      Math.max(0, -along, along - r.length),
-      Math.max(0, Math.abs(across) - r.width / 2),
-    );
-    const w = 1 - smoothstep(FLAT_MARGIN, REACH, outside);
+  for (const z of ZONES) {
+    if (lat < z.south || lat > z.north || lon < z.west || lon > z.east) continue;
+    const [x, y] = localOffset(z.lat, z.lon, lat, lon);
+    const w = 1 - smoothstep(FLAT_MARGIN, REACH, distanceToHull(z.hull, x, y));
     if (w <= 0) continue;
-    const t = Math.min(1, Math.max(0, along / r.length));
-    // Cubed so that the nearest runway dominates between parallel runways.
-    const k = w * w * w;
-    sum += k * lerp(r.ends[0].elevation, r.ends[1].elevation, t);
-    weights += k;
-    strongest = Math.max(strongest, w);
+    let sum = 0;
+    let weights = 0;
+    for (const r of z.runways) {
+      const [along, across] = runwayCoords(r, lat, lon);
+      const outside = Math.hypot(Math.max(0, -along, along - r.length), Math.max(0, Math.abs(across) - r.width / 2));
+      // The nearest runway dominates, so each one keeps its own published slope.
+      const k = 1 / (60 + outside) ** 2;
+      sum += k * lerp(r.ends[0].elevation, r.ends[1].elevation, Math.min(1, Math.max(0, along / r.length)));
+      weights += k;
+    }
+    return lerp(natural, sum / weights, w);
   }
-  return weights > 0 ? lerp(natural, sum / weights, strongest) : natural;
+  return natural;
 }
 
 /** Start point on the runway, lined up for take-off. */

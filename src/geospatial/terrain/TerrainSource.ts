@@ -17,6 +17,30 @@ const CACHE_TILES = 220;
 /** Terrarium PNG encoding: height = R * 256 + G + B / 256 - 32768. */
 export const decodeTerrarium = (r: number, g: number, b: number) => r * 256 + g + b / 256 - 32768;
 
+/**
+ * Removes spikes from lowland: the source has isolated pixels (radar noise, tall structures)
+ * up to 80 m above flat fields. A point counts as one when it stands well above the median of
+ * the ring around it. Hills are wider than the ring, and high ground is left alone.
+ */
+export function removeSpikes(heights: Float32Array, size: number, radius: number): void {
+  const source = heights.slice();
+  const ring = Array.from({ length: 12 }, (_, i) => {
+    const a = (i / 12) * 2 * Math.PI;
+    return [Math.round(radius * Math.cos(a)), Math.round(radius * Math.sin(a))];
+  });
+  const at = (x: number, y: number) => source[clamp(y, 0, size - 1) * size + clamp(x, 0, size - 1)];
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const h = at(x, y);
+      // Cheap test first: most points are close to their neighbours.
+      if (h < 12 || (h - at(x - radius, y) < 10 && h - at(x + radius, y) < 10)) continue;
+      const sorted = ring.map(([dx, dy]) => at(x + dx, y + dy)).sort((a, b) => a - b);
+      const median = (sorted[5] + sorted[6]) / 2;
+      if (median < 50 && h - median > 10) heights[y * size + x] = median;
+    }
+  }
+}
+
 /** Web Mercator tile coordinates (fractional) of a position in radians. */
 export function mercatorTile(lat: number, lon: number, level: number): [number, number] {
   const n = 2 ** level;
@@ -134,6 +158,9 @@ export class TerrainSource {
       // The source includes the sea floor; the simulator shows the sea surface.
       heights[i] = Math.max(0, decodeTerrarium(data[i * 4], data[i * 4 + 1], data[i * 4 + 2]));
     }
+    const level = Number(key.split('/')[0]);
+    // About 60 m on the ground at every level.
+    if (level >= 11) removeSpikes(heights, TILE, 2 ** (level - 11));
     return heights;
   }
 

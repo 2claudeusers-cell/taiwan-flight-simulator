@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodeTerrarium, mercatorTile } from '../geospatial/terrain/TerrainSource';
+import { decodeTerrarium, mercatorTile, removeSpikes } from '../geospatial/terrain/TerrainSource';
 import { AIRPORTS, RUNWAYS, gradeTerrain, offsetPosition, runwayCoords, takeoffPosition, touchesAirport } from '../game/airport/airports';
 import { CameraRig } from '../game/camera/CameraRig';
 import { DEG, quatFromEuler } from '../game/physics/math';
@@ -47,6 +47,21 @@ describe('terrain tiles', () => {
   it('decodes Terrarium heights', () => {
     expect(decodeTerrarium(128, 0, 0)).toBe(0);
     expect(decodeTerrarium(143, 112, 128)).toBe(3952.5);
+  });
+  it('removes lowland spikes but keeps hills and mountains', () => {
+    const size = 64;
+    const land = (f: (x: number, y: number) => number) => Float32Array.from({ length: size * size }, (_, i) => f(i % size, Math.floor(i / size)));
+    const spike = land((x, y) => (x === 30 && y === 30 ? 97 : 18));
+    removeSpikes(spike, size, 4);
+    expect(Math.max(...spike)).toBe(18);
+    const hill = land((x, y) => 18 + 60 * Math.exp(-((x - 32) ** 2 + (y - 32) ** 2) / 120));
+    const before = hill.slice();
+    removeSpikes(hill, size, 4);
+    expect(hill).toEqual(before);
+    const ridge = land((x) => 900 + Math.abs(x - 32) * -25);
+    const same = ridge.slice();
+    removeSpikes(ridge, size, 4);
+    expect(ridge).toEqual(same);
   });
   it('locates Songshan airport in the tile grid', () => {
     const [x, y] = mercatorTile(25.0697 * DEG, 121.5525 * DEG, 12);

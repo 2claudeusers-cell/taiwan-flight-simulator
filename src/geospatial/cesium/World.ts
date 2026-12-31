@@ -1,16 +1,19 @@
 import {
   Cartesian3, CesiumWidget, Color, Credit, ImageryLayer, Ion, JulianDate, Matrix3, Matrix4,
-  NearFarScalar, PerspectiveFrustum, PointPrimitiveCollection, Rectangle, Simon1994PlanetaryPositions,
+  PerspectiveFrustum, Rectangle, Simon1994PlanetaryPositions,
   TileMapServiceImageryProvider, Transforms, UrlTemplateImageryProvider, buildModuleUrl,
 } from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import type { Quality } from '../../config/settings';
 import { AIRPORTS, offsetPosition } from '../../game/airport/airports';
-import { DEG, clamp, smoothstep } from '../../game/physics/math';
+import type { AirportId } from '../../game/airport/airports';
+import { DEG, smoothstep } from '../../game/physics/math';
 import { WEATHER, sunlight } from '../../game/weather/weather';
 import type { Weather } from '../../game/weather/weather';
 import { createRunwayImagery } from '../imagery/RunwayImagery';
 import { TerrainSource } from '../terrain/TerrainSource';
+import { AirportBuildings } from './AirportBuildings';
+import { AirportLights } from './AirportLights';
 import { Atmosphere, CLOUD_PERIOD } from './Atmosphere';
 
 /** Offsets and directions in metres, east / north / up. */
@@ -27,7 +30,9 @@ export class World {
   sun: Enu = [0, 0, 1];
   readonly atmosphere: Atmosphere;
   weather: Weather = WEATHER.clear;
-  private readonly lights: PointPrimitiveCollection;
+  private readonly lights: AirportLights;
+  private readonly buildings: AirportBuildings;
+  private dark = false;
   private readonly frame = new Matrix4();
   private readonly rotation = new Matrix3();
   private daylight = 1;
@@ -71,40 +76,13 @@ export class World {
       this.widget.imageryLayers.addImageryProvider(createRunwayImagery(airport));
     }
 
-    this.atmosphere = new Atmosphere(scene);
-    this.lights = scene.primitives.add(new PointPrimitiveCollection());
-    this.addRunwayLights();
-  }
+    this.widget.creditDisplay.addStaticCredit(new Credit(
+      '機場圖資 © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap 貢獻者</a>', true,
+    ));
 
-  private addRunwayLights() {
-    const white = Color.fromCssColorString('#fff2cc');
-    const add = (lat: number, lon: number, height: number, color: Color) =>
-      this.lights.add({
-        position: Cartesian3.fromRadians(lon, lat, height + 0.5),
-        color,
-        pixelSize: 5,
-        scaleByDistance: new NearFarScalar(100, 1.2, 9000, 0.35),
-        translucencyByDistance: new NearFarScalar(4000, 1, 25000, 0.2),
-      });
-    for (const { runways } of Object.values(AIRPORTS)) {
-      for (const r of runways) {
-        const [a, b] = r.ends;
-        const s = Math.sin(r.heading), c = Math.cos(r.heading);
-        const at = (along: number, across: number, color: Color) => {
-          const p = offsetPosition(a.lat, a.lon, s * along + c * across, c * along - s * across);
-          add(p.lat, p.lon, a.elevation + ((b.elevation - a.elevation) * clamp(along / r.length, 0, 1)), color);
-        };
-        const half = r.width / 2 + 1.5;
-        for (let x = 0; x <= r.length; x += 60) {
-          at(x, half, white);
-          at(x, -half, white);
-        }
-        for (let y = -half; y <= half; y += 4) {
-          at(-2, y, Color.LIME);
-          at(r.length + 2, y, Color.RED);
-        }
-      }
-    }
+    this.atmosphere = new Atmosphere(scene);
+    this.buildings = new AirportBuildings(scene);
+    this.lights = new AirportLights(scene);
   }
 
   applyQuality(q: Quality) {
@@ -136,6 +114,11 @@ export class World {
     this.wind = [-Math.sin(windFrom) * windSpeed, -Math.cos(windFrom) * windSpeed];
   }
 
+  /** Shows the way to the runway; an empty path clears it. */
+  setRoute(airport: AirportId, path: number[]) {
+    this.lights.setRoute(airport, path);
+  }
+
   /** Moves the local frame to the aircraft and updates everything that depends on it. */
   update(lat: number, lon: number, alt: number, dt: number) {
     const time = this.widget.clock.currentTime;
@@ -149,7 +132,7 @@ export class World {
     Cartesian3.normalize(sun, sun);
     const local = Matrix3.multiplyByVector(Matrix3.transpose(this.rotation, new Matrix3()), sun, new Cartesian3());
     this.sun = [local.x, local.y, local.z];
-    this.lights.show = local.z < Math.sin(6 * DEG) || this.weather.visibility < 8000;
+    this.dark = local.z < Math.sin(6 * DEG) || this.weather.visibility < 8000;
 
     this.place = { lat, lon, alt };
     for (const i of [0, 1]) this.drift[i] = (this.drift[i] + this.wind[i] * dt) % CLOUD_PERIOD;
@@ -175,6 +158,8 @@ export class World {
       this.sun, lon * COS_LAT * EARTH_RADIUS + offset[0] - this.drift[0], lat * EARTH_RADIUS + offset[1] - this.drift[1], alt + offset[2],
       direction, up, Math.tan(verticalFov / 2) * aspect, Math.tan(verticalFov / 2),
     );
+    const eye = offsetPosition(lat, lon, offset[0], offset[1]);
+    this.lights.update(this.dark, eye.lat, eye.lon, alt + offset[2]);
   }
 
   render() {
@@ -187,6 +172,9 @@ export class World {
       const layers = this.widget.imageryLayers;
       for (let i = 0; i < layers.length; i++) layers.get(i).brightness = daylight;
     }
+    this.buildings.setLight(
+      daylight, sunlight(this.weather, 0) * smoothstep(-0.02, 0.1, this.sun[2]), 1 - smoothstep(-0.05, 0.12, this.sun[2]),
+    );
     this.widget.resize();
     this.widget.render();
   }

@@ -33,7 +33,7 @@ export interface FlightSettings {
   /** Index into the airport's runways, and which end to start from. */
   runway: number;
   end: 0 | 1;
-  start: 'runway' | 'air';
+  start: 'runway' | 'ramp' | 'air';
   /** Airport the GPS guides to. */
   destination: AirportId | 'nearest';
   /** Taiwan local time in hours. */

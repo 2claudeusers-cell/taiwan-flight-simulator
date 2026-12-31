@@ -1,7 +1,12 @@
 import { Event, Rectangle, WebMercatorTilingScheme } from 'cesium';
 import type { ImageryProvider } from 'cesium';
+import { layoutPosition } from '../../game/airport/airports';
 import type { Airport, Runway } from '../../game/airport/airports';
+import { LAYOUTS } from '../../game/airport/layouts';
+import { DEG } from '../../game/physics/math';
 import { mercatorTile } from '../terrain/TerrainSource';
+import { createLayoutPainter } from './layoutPaint';
+import type { Bounds } from './layoutPaint';
 
 const TILE = 256;
 const EARTH_RADIUS = 6371000;
@@ -25,9 +30,17 @@ function grassTexture() {
 }
 
 /** Generic grass strip where the source imagery is pixelated. It is not real ground cover. */
+let grassPattern: CanvasPattern | null = null;
+function grassFill() {
+  if (!grassPattern) {
+    grassPattern = document.createElement('canvas').getContext('2d')!.createPattern(grassTexture(), 'repeat')!;
+    grassPattern.setTransform(new DOMMatrix().scale(0.4));
+  }
+  return grassPattern;
+}
+
 function paintGrass(ctx: CanvasRenderingContext2D, r: Runway) {
-  const pattern = ctx.createPattern(grassTexture(), 'repeat')!;
-  pattern.setTransform(new DOMMatrix().scale(0.4));
+  const pattern = grassFill();
   ctx.fillStyle = pattern;
   // Overlapping layers soften the outer edge.
   for (const [margin, alpha] of [[150, 0.35], [125, 0.5], [100, 0.7], [80, 1]]) {
@@ -123,11 +136,16 @@ function paintRunway(ctx: CanvasRenderingContext2D, r: Runway, metresPerPixel: n
 }
 
 /**
- * Draws runway surfaces and markings as map tiles. Draping them on the globe keeps
+ * Draws runways, taxiways, aprons and their markings as map tiles. Draping them on the globe keeps
  * them glued to the terrain at every level of detail, with no depth fighting.
  */
 export function createRunwayImagery(airport: Airport): ImageryProvider {
-  const points = airport.runways.flatMap((r) => r.ends);
+  const layout = createLayoutPainter(airport.id, grassFill);
+  const points: { lat: number; lon: number }[] = airport.runways.flatMap((r) => r.ends);
+  if (layout) {
+    const { west, south, east, north } = layout.extent;
+    points.push(layoutPosition(airport.id, west, south), layoutPosition(airport.id, east, north));
+  }
   const pad = 200 / EARTH_RADIUS;
   const rectangle = new Rectangle(
     Math.min(...points.map((p) => p.lon)) - pad, Math.min(...points.map((p) => p.lat)) - pad,
@@ -138,15 +156,31 @@ export function createRunwayImagery(airport: Airport): ImageryProvider {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = TILE;
     const ctx = canvas.getContext('2d')!;
+    const setFrame = (lat: number, lon: number, midLat: number, heading: number) => {
+      const [ox, oy] = mercatorTile(lat, lon, level);
+      // Web Mercator is conformal, so one scale fits both directions.
+      const scale = (TILE * 2 ** level) / (2 * Math.PI * EARTH_RADIUS * Math.cos(midLat));
+      const s = Math.sin(heading) * scale, c = Math.cos(heading) * scale;
+      ctx.setTransform(s, -c, c, s, (ox - x) * TILE, (oy - y) * TILE);
+      return { scale, left: (ox - x) * TILE, top: (oy - y) * TILE };
+    };
+    if (airport.imageryMasked) {
+      for (const r of airport.runways) {
+        setFrame(r.ends[0].lat, r.ends[0].lon, (r.ends[0].lat + r.ends[1].lat) / 2, r.heading);
+        paintGrass(ctx, r);
+      }
+    }
+    if (layout) {
+      const [lat, lon] = LAYOUTS[airport.id]!.origin.map((v) => v * DEG);
+      const { scale, left, top } = setFrame(lat, lon, lat, 0);
+      const view: Bounds = { west: -left / scale, east: (TILE - left) / scale, north: top / scale, south: (top - TILE) / scale };
+      // Layouts use x east, y north.
+      ctx.setTransform(scale, 0, 0, -scale, left, top);
+      layout.paint(ctx, view, 1 / scale);
+    }
     for (const r of airport.runways) {
       const origin = r.ends[0];
-      const [ox, oy] = mercatorTile(origin.lat, origin.lon, level);
-      // Web Mercator is conformal, so one scale fits both directions.
-      const midLat = (origin.lat + r.ends[1].lat) / 2;
-      const scale = (TILE * 2 ** level) / (2 * Math.PI * EARTH_RADIUS * Math.cos(midLat));
-      const s = Math.sin(r.heading) * scale, c = Math.cos(r.heading) * scale;
-      ctx.setTransform(s, -c, c, s, (ox - x) * TILE, (oy - y) * TILE);
-      if (airport.imageryMasked) paintGrass(ctx, r);
+      const { scale } = setFrame(origin.lat, origin.lon, (origin.lat + r.ends[1].lat) / 2, r.heading);
       paintRunway(ctx, r, 1 / scale);
     }
     return Promise.resolve(canvas);

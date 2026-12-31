@@ -9,7 +9,9 @@ import { createStrait200 } from './aircraft/models/strait200';
 import { createSwallow } from './aircraft/models/swallow';
 import type { Cockpit } from './aircraft/cockpit/types';
 import type { AircraftModel } from './aircraft/models/types';
-import { AIRPORTS, offsetPosition, takeoffPosition } from './airport/airports';
+import { AIRPORTS, gradeTerrain, offsetPosition, takeoffPosition } from './airport/airports';
+import { hitsBuilding } from './airport/obstacles';
+import { rampStart, routeProgress, taxiRoute, taxiwayAt, toLayout } from './airport/taxi';
 import { CAMERA_LABEL, CameraRig } from './camera/CameraRig';
 import type { CameraSubject } from './camera/CameraRig';
 import { Controls } from './controls/Controls';
@@ -62,6 +64,8 @@ export class Game {
   private loadStarted = 0;
   private groundReady = false;
   private primed = { lat: 9, lon: 9 };
+  /** Taxi route to the chosen runway; empty when there is none. */
+  private route: number[] = [];
   private readonly abort = new AbortController();
 
   constructor(globe: HTMLElement, overlay: HTMLElement, credits: HTMLElement) {
@@ -96,7 +100,7 @@ export class Game {
     this.cockpit = this.model.createCockpit();
     this.model.root.add(this.cockpit.root);
     this.layer.setModel(this.model, this.cfg.aero.b);
-    this.flight = new FlightModel(this.cfg, this.world.terrain.heightAt);
+    this.flight = new FlightModel(this.cfg, this.world.terrain.heightAt, hitsBuilding);
     this.camera = new CameraRig(this.cfg.camera, this.cockpit.eye);
     this.controls?.destroy();
     this.controls = new Controls(this.flight.input, this.cfg, this.command, () => this.flight.onGround);
@@ -112,7 +116,10 @@ export class Game {
     const s = this.settings;
     const { flight, cfg } = this;
     const runway = AIRPORTS[s.airport].runways[s.runway];
-    const start = takeoffPosition(runway, s.end);
+    const ramp = s.start === 'ramp' ? rampStart(s.airport) : null;
+    const start = ramp ? { ...ramp, elevation: gradeTerrain(ramp.lat, ramp.lon, 0) } : takeoffPosition(runway, s.end);
+    this.route = ramp ? taxiRoute(s.airport, ramp.lat, ramp.lon, s.runway, s.end) : [];
+    this.world.setRoute(s.airport, this.route);
     flight.wind = { from: s.windFromDeg * DEG, speed: s.windKt / MS_TO_KT, turbulence: 0 };
     flight.grip = this.weather.grip;
     const airborne = s.start === 'air';
@@ -187,6 +194,20 @@ export class Game {
     this.layer.setResolution(this.pacer.scale);
   }
 
+  /** Taxi guidance for the HUD, or null when not taxiing. */
+  taxiHint(): string | null {
+    if (!this.route.length || !this.data.onGround) return null;
+    const { airport, runway, end } = this.settings;
+    const [x, y] = toLayout(airport, this.data.lat, this.data.lon);
+    const { left, off } = routeProgress(this.route, x, y);
+    if (left < 40) return null;
+    const way = taxiwayAt(airport, x, y);
+    const name = AIRPORTS[airport].runways[runway].ends[end].name;
+    const distance = left < 1000 ? `${Math.round(left / 10) * 10} 公尺` : `${(left / 1000).toFixed(1)} 公里`;
+    const action = off > 25 ? '已偏離路線，請回到綠燈' : `沿綠燈滑行到跑道 ${name}，還有 ${distance}`;
+    return `${way ? `滑行道 ${way} · ` : ''}${action}${this.data.groundSpeedKt > 25 ? ' · 請減速' : ''}`;
+  }
+
   private subject(): CameraSubject {
     const { flight } = this;
     const pose = flight.renderPose();
@@ -225,6 +246,11 @@ export class Game {
       if (Math.hypot(flight.lat - this.primed.lat, flight.lon - this.primed.lon) > 0.0004) {
         this.primed = { lat: flight.lat, lon: flight.lon };
         void world.terrain.prime(flight.lat, flight.lon);
+      }
+      // Once airborne the taxi route has done its job.
+      if (this.route.length && !flight.onGround && this.data.aglFt > 50) {
+        this.route = [];
+        world.setRoute(this.settings.airport, this.route);
       }
       if (flight.crashed) {
         this.controls!.enabled = false;
