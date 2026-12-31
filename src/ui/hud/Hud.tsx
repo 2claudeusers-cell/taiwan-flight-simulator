@@ -4,6 +4,7 @@ import { visibilityText } from '../../game/weather/weather';
 import { KEY_HELP } from '../../game/controls/Controls';
 import type { Game, GameStatus } from '../../game/Game';
 import type { FlightData } from '../../game/physics/FlightModel';
+import { MapPanel } from '../map/MapPanel';
 import { MissionPanel, missionHint } from './MissionPanel';
 import { PFD_HEIGHT, PFD_WIDTH, drawPfd } from './drawPfd';
 
@@ -95,12 +96,14 @@ export function Hud({ game, status }: { game: Game; status: GameStatus }) {
         <span>{game.weather.label} · 能見度 {visibilityText(game.weather)}</span>
         <span className={status.assist ? 'on' : 'off'}>飛行輔助 {status.assist ? '開' : '關'}</span>
         <span className="num">{perf}</span>
+        <button className={status.map ? 'on' : ''} onMouseDown={(e) => e.preventDefault()} onClick={() => game.toggleMap()}>M 地圖</button>
         <span>H 操作說明</span>
       </div>
       {status.offline && <div className="notice">地形資料無法載入，目前以簡化地面飛行。請檢查網路連線。</div>}
       {warn && <div className="warning" role="alert">{warn}</div>}
       {tip && <div className="tip">{tip}</div>}
       {game.run && !status.result && <MissionPanel run={game.run} data={data} />}
+      {status.map && !status.result && <MapPanel game={game} />}
       <canvas ref={canvas} className="pfd" hidden={status.inside} aria-label="主飛行顯示器" />
       <div className="systems" hidden={status.inside}>
         <Gauge label="油門" value={data.throttle} text={`${Math.round(data.throttle * 100)}%`} />

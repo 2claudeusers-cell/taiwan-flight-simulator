@@ -2,10 +2,10 @@ import type { AircraftConfig } from '../aircraft/config';
 import type { PilotInput } from '../physics/FlightModel';
 import { approach, clamp } from '../physics/math';
 
-export type Command = 'camera' | 'pause' | 'assist' | 'restart' | 'help';
+export type Command = 'camera' | 'pause' | 'assist' | 'restart' | 'help' | 'map';
 
 const COMMANDS: Record<string, Command> = {
-  KeyC: 'camera', KeyP: 'pause', Escape: 'pause', KeyT: 'assist', Backspace: 'restart', KeyH: 'help',
+  KeyC: 'camera', KeyP: 'pause', Escape: 'pause', KeyT: 'assist', Backspace: 'restart', KeyH: 'help', KeyM: 'map',
 };
 
 /** Shown in the menu and the in-flight help panel. */
@@ -20,6 +20,7 @@ export const KEY_HELP: [string, string][] = [
   ['N', '減速板'],
   ['空白鍵', '煞車（按住）'],
   ['C', '切換視角（駕駛艙、外部）'],
+  ['M', '地圖'],
   ['T', '飛行輔助開關'],
   ['P / Esc', '暫停'],
   ['Backspace', '重新開始'],

@@ -103,6 +103,13 @@ export class TerrainSource {
     return tile ? bilinear(tile, (x % 1) * TILE, (y % 1) * TILE) : NaN;
   };
 
+  /** One tile for the map. Not kept here, so that browsing the map never pushes out the ground being flown over. */
+  mapTile(level: number, x: number, y: number): Promise<Float32Array> {
+    const key = `${level}/${x}/${y}`;
+    const ready = this.decoded.get(key);
+    return ready ? Promise.resolve(ready) : this.fetchTile(key);
+  }
+
   private around(level: number, lat: number, lon: number): Promise<unknown> {
     const [x, y] = mercatorTile(lat, lon, level).map(Math.floor);
     const jobs: Promise<unknown>[] = [];

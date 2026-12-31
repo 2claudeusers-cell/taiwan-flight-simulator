@@ -9,7 +9,8 @@ import { createStrait200 } from './aircraft/models/strait200';
 import { createSwallow } from './aircraft/models/swallow';
 import type { Cockpit } from './aircraft/cockpit/types';
 import type { AircraftModel } from './aircraft/models/types';
-import { AIRPORTS, gradeTerrain, offsetPosition, takeoffPosition } from './airport/airports';
+import { AIRPORTS, gradeTerrain, layoutPosition, offsetPosition, takeoffPosition } from './airport/airports';
+import type { AirportId } from './airport/airports';
 import { hitsBuilding } from './airport/obstacles';
 import { rampStart, routeProgress, taxiRoute, taxiwayAt, toLayout } from './airport/taxi';
 import { CAMERA_LABEL, CameraRig } from './camera/CameraRig';
@@ -19,9 +20,11 @@ import type { Command } from './controls/Controls';
 import { recordScore } from './missions/best';
 import { MissionRun } from './missions/MissionRun';
 import type { MissionResult } from './missions/MissionRun';
-import { flightFor, gateHeading, missionById } from './missions/missions';
+import { endOf, flightFor, gateHeading, missionById } from './missions/missions';
 import { missionSpawn } from './missions/spawn';
 import { navigate, navigateTo } from './navigation/navigation';
+import type { NavInfo } from './navigation/navigation';
+import { Trail } from './navigation/Trail';
 import { FlightModel } from './physics/FlightModel';
 import type { FlightData } from './physics/FlightModel';
 import { WEATHER, extinction, gustiness, inDeck, sunlight } from './weather/weather';
@@ -38,6 +41,7 @@ export interface GameStatus {
   /** True in the cockpit, where the instruments replace the screen overlay. */
   inside: boolean;
   help: boolean;
+  map: boolean;
   offline: boolean;
   /** Outcome of the mission once it is decided. */
   result: MissionResult | null;
@@ -58,10 +62,12 @@ export class Game {
   weather!: Weather;
   /** Current mission attempt; null in free flight. */
   run: MissionRun | null = null;
+  /** Path flown since the start, for the map. */
+  readonly trail = new Trail();
   /** Called after each frame; the HUD draws from here. */
   onFrame: ((game: Game) => void) | null = null;
 
-  status: GameStatus = { phase: 'loading', progress: '', assist: true, camera: CAMERA_LABEL.chase, inside: false, help: false, offline: false, result: null, record: false };
+  status: GameStatus = { phase: 'loading', progress: '', assist: true, camera: CAMERA_LABEL.chase, inside: false, help: false, map: false, offline: false, result: null, record: false };
   private readonly listeners = new Set<() => void>();
   private settings!: FlightSettings;
   private model!: AircraftModel;
@@ -155,6 +161,7 @@ export class Game {
     if (mission) missionSpawn(flight, mission);
     this.world.gates.set(mission ? mission.gates.map((g, i) => ({ ...g, heading: gateHeading(mission, i) })) : []);
     this.data = flight.data();
+    this.trail.clear();
     this.camera.reset(start.heading);
     this.world.setTime(s.hour);
     this.groundReady = false;
@@ -198,6 +205,7 @@ export class Game {
     }
     if (c === 'restart') this.restart();
     if (c === 'help') this.setStatus({ help: !this.status.help });
+    if (c === 'map') this.toggleMap();
     if (c === 'camera') {
       this.camera.next(this.subject());
       this.applyView();
@@ -207,6 +215,36 @@ export class Game {
       this.setStatus({ assist: this.flight.assistEnabled });
     }
   };
+
+  toggleMap() {
+    this.setStatus({ map: !this.status.map });
+  }
+
+  /** Changes where the instruments and the map lead; missions have their own route. */
+  setDestination(destination: AirportId) {
+    this.settings = { ...this.settings, destination };
+  }
+
+  /** Guidance shown by the instruments and the map. */
+  nav(): NavInfo {
+    const { data: d, run } = this;
+    return run
+      ? navigateTo(d.lat, d.lon, d.groundSpeedKt, run.guidance(d), run.mission.land.airport)
+      : navigate(d.lat, d.lon, d.groundSpeedKt, this.settings.destination);
+  }
+
+  /** Points still to fly to, in order. */
+  routeAhead(): { lat: number; lon: number }[] {
+    const { run } = this;
+    return run ? [...run.mission.gates.slice(run.gate), endOf(run.mission.land)] : [this.nav()];
+  }
+
+  /** Taxi route to the runway; empty when there is none. */
+  taxiPath(): { lat: number; lon: number }[] {
+    const path = [];
+    for (let i = 0; i < this.route.length; i += 2) path.push(layoutPosition(this.settings.airport, this.route[i], this.route[i + 1]));
+    return path;
+  }
 
   pause() {
     this.controls!.enabled = false;
@@ -294,6 +332,7 @@ export class Game {
       }
     }
     this.data = flight.data();
+    if (flying) this.trail.add(flight.lat, flight.lon);
     if (flying && this.run) this.updateMission(this.run, dt);
 
     const moving = flying ? dt : 0;
@@ -305,12 +344,10 @@ export class Game {
 
     this.model.animate(this.data, flight.surfaces, moving, this.clock);
     if (this.cockpit.root.visible) {
-      const { data, run } = this;
+      const { data } = this;
       this.cockpit.update({
         data, surfaces: flight.surfaces, dt, ground: world.terrain.mapHeightAt,
-        nav: run
-          ? navigateTo(data.lat, data.lon, data.groundSpeedKt, run.guidance(data), run.mission.land.airport)
-          : navigate(data.lat, data.lon, data.groundSpeedKt, this.settings.destination),
+        nav: this.nav(),
         night: 1 - smoothstep(-0.1, 0.12, world.sun[2]),
       });
     }
