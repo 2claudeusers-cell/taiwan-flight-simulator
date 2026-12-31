@@ -89,7 +89,7 @@ export class City {
   approach(lat: number, lon: number) {
     if (this.started || City.distance(lat, lon) > 45000) return;
     this.started = true;
-    fetch('/data/taipei-buildings.bin')
+    fetch(`${import.meta.env.BASE_URL}data/taipei-buildings.bin`)
       .then(async (response) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         this.solids = decodeCity(await response.arrayBuffer());
