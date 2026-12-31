@@ -12,6 +12,8 @@ const CELL = 1700;
 export const CLOUD_PERIOD = CELL * 256;
 /** The ground pattern repeats after this distance (m): 256 cells of its largest patches. */
 const GROUND_PERIOD = 128 * 256;
+/** The same for the finest bumps, kept short because the graphics card has few digits for small sizes. */
+const FINE_PERIOD = 256;
 /** Light scattered by clean air (1/m); makes distant hills fade into blue even on the clearest day. */
 const CLEAN_AIR = 1.1e-5;
 
@@ -178,30 +180,86 @@ void main() {
 }`;
 
 const COMPOSITE = `${COMMON}
-uniform vec2 uGround;
-// Smooth random value per square metre grid cell on the ground.
+uniform vec2 uGround, uFine;
+uniform vec2 uSharp;   // sharpening, strength of the ground's fine detail
+// Smooth random value from -0.5 to 0.5 per grid cell.
 float patches(vec2 p) {
   vec2 i = floor(p), f = fract(p);
   f = f * f * (3.0 - 2.0 * f);
   return textureLod(uNoise, (i + f + 0.5) / 256.0, 0.0).r - 0.5;
 }
+// Whole-number turns hide the square grid and still repeat exactly.
+vec2 turn(vec2 p) { return vec2(2.0 * p.x - p.y, p.x + 2.0 * p.y); }
+
+// Height of small bumps, and the same bumps lit from the side the sun is on.
+vec2 bumps(vec2 p, vec2 light) {
+  float h = patches(p);
+  return vec2(h, h - patches(p + light));
+}
 
 // Uneven growth, wear and dirt that aerial photos are too coarse to show. Each size of patch
 // disappears before it gets smaller than a few pixels, so nothing flickers.
-vec3 groundDetail(vec3 c, vec3 d, float dist) {
-  vec2 g = uGround + d.xy * dist;
+vec3 groundDetail(vec3 c, vec3 d, float dist, float level) {
+  vec2 at = d.xy * dist;
+  vec2 g = uGround + at;
   float pixel = dist * 2.0 * length(uUp) / czm_viewport.w / sqrt(max(abs(d.z), 0.02));
   float lum = dot(c, vec3(0.3, 0.6, 0.1));
+  float high = max(c.r, max(c.g, c.b)), low = min(c.r, min(c.g, c.b));
   float green = smoothstep(0.05, 0.2, (c.g - 0.5 * (c.r + c.b)) / (lum + 0.02));
+  green *= green;
   float broad = patches(g / 128.0) * (1.0 - smoothstep(20.0, 60.0, pixel));
   float middle = patches(g / 16.0 + 31.0) * (1.0 - smoothstep(2.5, 7.0, pixel));
   float small = patches(g / 2.0 + 77.0) * (1.0 - smoothstep(0.35, 0.9, pixel));
-  float grain = patches(g / 0.25 + 13.0) * (1.0 - smoothstep(0.04, 0.12, pixel));
-  float v = mix(0.08 * broad + 0.08 * middle + 0.04 * small + 0.08 * grain, 0.34 * broad + 0.34 * middle + 0.34 * small + 0.4 * grain, green);
+  float v = mix(0.08 * broad + 0.08 * middle + 0.04 * small, 0.34 * broad + 0.34 * middle + 0.34 * small, green);
   c *= 1.0 + v;
   // Drier and lusher patches.
   float dry = green * (0.5 * broad + 0.35 * middle);
-  return c * vec3(1.0 + 0.45 * dry, 1.0 + 0.1 * dry, 1.0 - 0.25 * dry);
+  c *= vec3(1.0 + 0.45 * dry, 1.0 + 0.1 * dry, 1.0 - 0.25 * dry);
+
+  float near = uSharp.y * level * (1.0 - smoothstep(0.12, 0.45, pixel));
+  if (near <= 0.0) return c;
+  vec2 q = uFine + at;
+  float day = smoothstep(0.02, 0.2, uSun.z);
+  vec2 light = 0.45 * day * uSun.xy / max(length(uSun.xy), 0.2);
+  // Bumps of 50, 25, 12, 6 and 3 cm.
+  float w0 = near, w1 = near * (1.0 - smoothstep(0.06, 0.2, pixel)), w2 = near * (1.0 - smoothstep(0.03, 0.1, pixel));
+  float w3 = near * (1.0 - smoothstep(0.015, 0.05, pixel)), w4 = near * (1.0 - smoothstep(0.008, 0.025, pixel));
+  vec2 b0 = bumps(turn(q * 2.0), light) * w0;
+  vec2 b1 = bumps(q * 4.0 + 13.0, light) * w1;
+  vec2 b2 = bumps(turn(q * 8.0) + 51.0, light) * w2;
+  vec2 b3 = bumps(q * 16.0 + 7.0, light) * w3;
+  vec2 b4 = bumps(turn(q * 32.0) + 91.0, light) * w4;
+
+  float grey = (1.0 - green) * (1.0 - smoothstep(0.1, 0.24, (high - low) / (high + 0.02)));
+  // Brown and olive ground is mostly dry grass with bare spots; reddish ground and roofs are not.
+  float olive = (1.0 - green) * (1.0 - grey) * smoothstep(-0.16, -0.02, (c.g - c.r) / (lum + 0.02));
+  float meadow = green + olive * (0.5 + 0.5 * smoothstep(-0.12, 0.12, patches(turn(g / 2.0) + 43.0) + 0.5 * b0.x));
+  float soil = max(0.0, 1.0 - meadow - grey);
+
+  // Grass: tufts that shade each other, with yellow tips and dark gaps.
+  // Blades lie in two directions; which one shows changes from tuft to tuft.
+  float blades = mix(patches(vec2(q.x * 40.0 + q.y * 12.0, q.y * 10.0 - q.x * 3.0)), patches(vec2(q.x * 9.0 - q.y * 4.0, q.y * 40.0 + q.x * 16.0) + 23.0), smoothstep(-0.1, 0.1, b0.x + 0.6 * b1.x)) * w3;
+  float clump = patches(turn(g) + 11.0) * near;
+  float tuft = 0.45 * clump + 0.5 * b0.x + 0.5 * b1.x + 0.4 * b2.x + 0.25 * b3.x + 0.75 * blades;
+  float lit = 0.5 * b0.y + 0.55 * b1.y + 0.45 * b2.y + 0.3 * b3.y;
+  vec3 grass = c * max(0.35, 1.0 + 0.75 * tuft + 0.7 * lit);
+  grass *= mix(vec3(1.0), vec3(1.16, 1.05, 0.78), clamp(1.2 * tuft + 0.8 * b0.x, 0.0, 1.0));
+
+  // Asphalt and concrete: stones in the surface, stains, and thin cracks along the folds of the noise.
+  float stones = 0.12 * b2.x + 0.26 * b3.x + 0.42 * b4.x + 0.12 * b3.y + 0.2 * b4.y;
+  // Paint fills the gaps between the stones.
+  stones *= 1.0 - 0.7 * smoothstep(0.45, 0.7, lum);
+  float stain = 0.1 * middle + 0.12 * patches(turn(g / 4.0) + 19.0) * near + 0.08 * b0.x;
+  float fold = abs(patches(turn(g / 8.0) + 5.0) + 0.22 * patches(g + 3.0) + 0.08 * b1.x);
+  float crack = (1.0 - smoothstep(0.004, 0.012, fold)) * smoothstep(0.02, 0.2, patches(g / 32.0 + 61.0)) * w2;
+  vec3 paved = c * (1.0 + stones + stain) * (1.0 - 0.38 * crack);
+
+  // Soil and roofs: grit and small clods.
+  float grit = 0.12 * b0.x + 0.16 * b1.x + 0.22 * b2.x + 0.3 * b3.x + 0.3 * b4.x;
+  float clod = 0.18 * b1.y + 0.25 * b2.y + 0.25 * b3.y + 0.2 * b4.y;
+  vec3 earth = c * (1.0 + grit + clod);
+
+  return meadow * grass + grey * paved + soil * earth;
 }
 uniform sampler2D colorTexture;
 uniform sampler2D uClouds;
@@ -213,7 +271,25 @@ void main() {
   vec3 colour = texture(colorTexture, v_textureCoordinates).rgb;
   bool sky = dist < 0.0;
 
-  if (!sky && dist < 9000.0) colour = groundDetail(colour, d, dist);
+  // Sharper scenery: more contrast between neighbouring pixels, less where there is plenty already
+  // and never far beyond the brightest and darkest neighbour, so edges get no halos.
+  if (!sky && uSharp.x > 0.0) {
+    vec2 px = 1.0 / vec2(textureSize(colorTexture, 0));
+    vec3 n = texture(colorTexture, v_textureCoordinates + vec2(0.0, px.y)).rgb, s = texture(colorTexture, v_textureCoordinates - vec2(0.0, px.y)).rgb;
+    vec3 e = texture(colorTexture, v_textureCoordinates + vec2(px.x, 0.0)).rgb, w = texture(colorTexture, v_textureCoordinates - vec2(px.x, 0.0)).rgb;
+    vec3 low = min(colour, min(min(n, s), min(e, w))), high = max(colour, max(max(n, s), max(e, w)));
+    float busy = dot(high - low, vec3(0.3, 0.6, 0.1));
+    float amount = uSharp.x * (1.0 - 0.7 * smoothstep(0.12, 0.5, busy)) * (1.0 - 0.6 * smoothstep(3000.0, 15000.0, dist));
+    vec3 room = 0.12 * (high - low);
+    colour = clamp(colour + amount * (4.0 * colour - n - s - e - w), low - room, high + room);
+    colour = max(colour, vec3(0.0));
+  }
+
+  // Level surfaces only: walls of buildings have their own look.
+  vec3 spot = d * dist;
+  vec3 normal = cross(dFdx(spot), dFdy(spot));
+  float level = sky ? 0.0 : smoothstep(0.75, 0.92, abs(normal.z) / max(length(normal), 1e-9));
+  if (!sky && dist < 9000.0) colour = groundDetail(colour, d, dist, level);
 
   // Shadows of separate clouds on the ground, traced towards the sun.
   if (!sky && dist < FAR && uCloud.z < 0.9 && uCloud.z > 0.36 && uSun.z > 0.06) {
@@ -275,6 +351,8 @@ export class Atmosphere {
   private readonly shade = new Cartesian3();
   private readonly origin = new Cartesian2();
   private readonly ground = new Cartesian2();
+  private readonly fine = new Cartesian2();
+  private readonly sharp = new Cartesian2();
   private readonly cloud = new Cartesian4();
   private readonly air = new Cartesian4();
 
@@ -282,8 +360,9 @@ export class Atmosphere {
     this.noise = noiseTexture(scene);
   }
 
-  /** `steps` samples along each ray; `resolution` relative to the screen. */
-  setQuality(steps: number, resolution: number) {
+  /** `steps` samples along each cloud ray; `resolution` relative to the screen. The others are strengths, 0 for off. */
+  setQuality(steps: number, resolution: number, sharpen: number, detail: number) {
+    Cartesian2.fromElements(sharpen, detail, this.sharp);
     if (this.stage) this.scene.postProcessStages.remove(this.stage);
     const shared = {
       uNoise: () => this.noise,
@@ -302,7 +381,7 @@ export class Atmosphere {
         }),
         new PostProcessStage({ name: 'tfs_soften', fragmentShader: SOFTEN, textureScale: resolution, uniforms: { uClouds: 'tfs_clouds' } }),
         new PostProcessStage({
-          name: 'tfs_haze', fragmentShader: COMPOSITE, uniforms: { ...shared, uGround: () => this.ground, uClouds: 'tfs_soften' },
+          name: 'tfs_haze', fragmentShader: COMPOSITE, uniforms: { ...shared, uGround: () => this.ground, uFine: () => this.fine, uSharp: () => this.sharp, uClouds: 'tfs_soften' },
         }),
       ],
     });
@@ -320,9 +399,9 @@ export class Atmosphere {
 
   /** Position of the camera on the grid of the ground pattern (m). */
   setGround(east: number, north: number) {
-    const wrap = (v: number) => ((v % GROUND_PERIOD) + GROUND_PERIOD) % GROUND_PERIOD;
-    this.ground.x = wrap(east);
-    this.ground.y = wrap(north);
+    const wrap = (v: number, period: number) => ((v % period) + period) % period;
+    Cartesian2.fromElements(wrap(east, GROUND_PERIOD), wrap(north, GROUND_PERIOD), this.ground);
+    Cartesian2.fromElements(wrap(east, FINE_PERIOD), wrap(north, FINE_PERIOD), this.fine);
   }
 
   /** Camera in the local east/north/up frame; `east` and `north` locate it on the cloud grid (m). */

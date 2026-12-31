@@ -82,6 +82,8 @@ export class Game {
   private clock = 0;
   private loadStarted = 0;
   private groundReady = false;
+  /** Flight clock when scenery ahead was last asked for. */
+  private looked = 0;
   private primed = { lat: 9, lon: 9 };
   /** Taxi route to the chosen runway; empty when there is none. */
   private route: number[] = [];
@@ -334,6 +336,11 @@ export class Game {
       if (Math.hypot(flight.lat - this.primed.lat, flight.lon - this.primed.lon) > 0.0004) {
         this.primed = { lat: flight.lat, lon: flight.lon };
         void world.terrain.prime(flight.lat, flight.lon);
+      }
+      if (this.clock > this.looked + 1 || this.clock < this.looked) {
+        this.looked = this.clock;
+        const [north, east] = flight.velocityNed;
+        world.lookAhead(flight.lat, flight.lon, north, east, this.data.aglFt * 0.3048);
       }
       // Once airborne the taxi route has done its job.
       if (this.route.length && !flight.onGround && this.data.aglFt > 50) {

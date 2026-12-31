@@ -134,6 +134,8 @@ export class TerrainSource {
     let job = this.pending.get(key);
     if (!job) {
       job = this.fetchTile(key)
+        // One lost connection would otherwise flatten the hills there.
+        .catch(() => new Promise((resolve) => setTimeout(resolve, 1500)).then(() => this.fetchTile(key)))
         .then((tile) => {
           this.decoded.set(key, tile);
           if (this.decoded.size > CACHE_TILES) this.decoded.delete(this.decoded.keys().next().value!);

@@ -12,6 +12,7 @@ import { DEG, smoothstep } from '../../game/physics/math';
 import { WEATHER, sunlight } from '../../game/weather/weather';
 import type { Weather } from '../../game/weather/weather';
 import { Orthophoto } from '../imagery/Orthophoto';
+import { PhotoAhead, tilesAhead } from '../imagery/PhotoAhead';
 import { createRunwayImagery } from '../imagery/RunwayImagery';
 import { TerrainSource } from '../terrain/TerrainSource';
 import { AirportBuildings } from './AirportBuildings';
@@ -46,6 +47,9 @@ export class World {
   private readonly frame = new Matrix4();
   private readonly rotation = new Matrix3();
   private readonly photos: ImageryLayer;
+  /** Sharper photos over the first ones, on nearby ground only. */
+  private closePhotos: ImageryLayer | null = null;
+  private readonly ahead = new PhotoAhead();
   /** Not a real value, so that the first frame sets the brightness. */
   private daylight = -1;
   /** Cloud velocity and how far the clouds have drifted: east, north. */
@@ -102,11 +106,21 @@ export class World {
     const { scene } = this.widget;
     scene.globe.maximumScreenSpaceError = q.screenSpaceError;
     scene.globe.tileCacheSize = q.tileCache;
+    const layers = this.widget.imageryLayers;
+    if (this.closePhotos) layers.remove(this.closePhotos);
+    this.closePhotos = null;
+    if (q.closePhotos !== null) {
+      this.closePhotos = new ImageryLayer(new Orthophoto(true), { minimumTerrainLevel: q.closePhotos });
+      this.closePhotos.saturation = this.photos.saturation;
+      // Below the runways, which are painted over the photos.
+      layers.add(this.closePhotos, layers.indexOf(this.photos) + 1);
+    }
+    this.daylight = -1;
     scene.msaaSamples = q.msaa;
     scene.highDynamicRange = q.hdr;
     if (scene.skyAtmosphere) scene.skyAtmosphere.perFragmentAtmosphere = q.hdr;
     this.cityBuildings.detail = q.cityDetail;
-    this.atmosphere.setQuality(q.cloudSteps, q.cloudScale);
+    this.atmosphere.setQuality(q.cloudSteps, q.cloudScale, q.sharpen, q.groundDetail);
   }
 
   /** Render resolution relative to CSS pixels. */
@@ -153,6 +167,15 @@ export class World {
     for (const i of [0, 1]) this.drift[i] = (this.drift[i] + this.wind[i] * dt) % CLOUD_PERIOD;
   }
 
+  /** Loads scenery that the aircraft will reach in a few seconds. Velocity north and east (m/s), height above ground (m). */
+  lookAhead(lat: number, lon: number, north: number, east: number, height: number) {
+    const { camera, canvas } = this.widget;
+    const pixel = (2 * Math.tan((camera.frustum as PerspectiveFrustum).fovy! / 2)) / Math.max(1, canvas.height);
+    this.ahead.want(tilesAhead(lat, lon, north, east, height, pixel));
+    const later = offsetPosition(lat, lon, east * 25, north * 25);
+    void this.terrain.prime(later.lat, later.lon);
+  }
+
   /** Places the camera using offsets from the aircraft in the local frame. */
   setCamera(offset: Enu, direction: Enu, up: Enu, verticalFov: number, near: number) {
     const { camera, canvas } = this.widget;
@@ -190,8 +213,11 @@ export class World {
       this.daylight = daylight;
       const layers = this.widget.imageryLayers;
       // Less contrast lifts the shadows, which only daylight does.
-      this.photos.contrast = 1 - 0.12 * daylight;
-      for (let i = 0; i < layers.length; i++) layers.get(i).brightness = daylight * (layers.get(i) === this.photos ? PHOTO_GAIN : 1);
+      for (let i = 0; i < layers.length; i++) {
+        const layer = layers.get(i), photo = layer === this.photos || layer === this.closePhotos;
+        if (photo) layer.contrast = 1 - 0.12 * daylight;
+        layer.brightness = daylight * (photo ? PHOTO_GAIN : 1);
+      }
     }
     const direct = sunlight(this.weather, 0) * smoothstep(-0.02, 0.1, this.sun[2]);
     const night = 1 - smoothstep(-0.05, 0.12, this.sun[2]);
@@ -211,6 +237,7 @@ export class World {
   }
 
   destroy() {
+    this.ahead.destroy();
     this.widget.destroy();
   }
 }
