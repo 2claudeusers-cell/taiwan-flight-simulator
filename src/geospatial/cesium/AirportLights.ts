@@ -146,6 +146,8 @@ export class AirportLights {
       // Only seen from the approach side.
       u.point.show = distance < 14000 && east * Math.sin(u.heading) + north * Math.cos(u.heading) < 0;
       if (!u.point.show) continue;
+      // Small for an aircraft on the ground, where the lights are of no use; full size from about 40 m up.
+      u.point.pixelSize = 3 + 6 * clamp((alt - u.alt - 8) / 30, 0, 1);
       const white = Math.atan2(alt - u.alt, distance) > u.angle * DEG;
       if (white === u.white) continue;
       u.white = white;

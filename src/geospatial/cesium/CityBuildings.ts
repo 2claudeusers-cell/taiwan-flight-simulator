@@ -303,8 +303,9 @@ export class CityBuildings {
     const { lat, lon } = fromCity(x, y);
     this.beacons.add({
       position: Cartesian3.fromRadians(lon, lat, gradeTerrain(lat, lon, 0) + z + 2),
-      color: Color.fromCssColorString('#ff3524'), pixelSize: 6,
-      scaleByDistance: new NearFarScalar(300, 1.2, 12000, 0.4), translucencyByDistance: new NearFarScalar(8000, 1, 30000, 0),
+      // Deliberately faint: the city's windows should stand out, not these.
+      color: Color.fromCssColorString('#c43a2c'), pixelSize: 3.5,
+      scaleByDistance: new NearFarScalar(300, 1.1, 8000, 0.5), translucencyByDistance: new NearFarScalar(500, 0.7, 9000, 0),
     });
   }
 
