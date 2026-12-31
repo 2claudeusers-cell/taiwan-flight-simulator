@@ -67,7 +67,7 @@ button { cursor: pointer; }
 .setup { display: flex; flex-direction: column; min-height: 0; }
 .options { flex: 1; min-height: 0; padding: 28px 28px 20px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
 .options > * { flex-shrink: 0; }
-.launch { padding: 14px 28px 18px; border-top: 1px solid var(--line); background: var(--ink); }
+.launch { position: relative; padding: 14px 28px 18px; border-top: 1px solid var(--line); background: var(--ink); }
 .setup h2 { font-size: 20px; }
 .field { display: grid; gap: 6px; font-size: 14px; color: var(--muted); }
 .field select {
@@ -80,6 +80,29 @@ button { cursor: pointer; }
 }
 .field input[type='range'] { width: 100%; accent-color: var(--amber); }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.more {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  padding: 34px 0 10px;
+  text-align: center;
+  background: linear-gradient(transparent, var(--ink) 75%);
+  pointer-events: none;
+}
+.more button {
+  padding: 7px 16px;
+  border: 1px solid var(--amber);
+  border-radius: 99px;
+  background: var(--ink);
+  color: var(--amber);
+  font-size: 14px;
+  pointer-events: auto;
+}
+.more button:hover { background: #2a2411; }
+.more i { display: inline-block; margin-left: 4px; font-style: normal; font-weight: 700; animation: nudge 1.4s ease-in-out infinite; }
+@keyframes nudge { 50% { transform: translateY(4px); } }
+@media (prefers-reduced-motion: reduce) { .more i { animation: none; } }
 .start {
   width: 100%;
   padding: 14px;

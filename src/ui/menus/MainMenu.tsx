@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import type { ReactNode } from 'react';
 import { QUALITY } from '../../config/settings';
 import type { FlightSettings, QualityId } from '../../config/settings';
@@ -10,6 +11,7 @@ import { KEY_HELP } from '../../game/controls/Controls';
 import { WEATHER, sunTimes, visibilityText } from '../../game/weather/weather';
 import type { WeatherId } from '../../game/weather/weather';
 import { Hangar } from './Hangar';
+import { ScrollHint } from './ScrollHint';
 
 interface Props {
   settings: FlightSettings;
@@ -35,6 +37,8 @@ function timePresets(): [string, number][] {
 export function MainMenu({ settings: s, onChange, onStart }: Props) {
   const set = (patch: Partial<FlightSettings>) => onChange({ ...s, ...patch });
   const cfg = AIRCRAFT[s.aircraft];
+  const options = useRef<HTMLDivElement>(null);
+  const end = useRef<HTMLParagraphElement>(null);
   const specs: [string, string][] = [
     ['翼展', `${cfg.aero.b} m`],
     ['起飛重量', `${(cfg.emptyMass + cfg.startFuel).toLocaleString()} kg`],
@@ -67,7 +71,7 @@ export function MainMenu({ settings: s, onChange, onStart }: Props) {
       </section>
 
       <section className="setup">
-        <div className="options">
+        <div className="options" ref={options}>
           <h2>飛行設定</h2>
           <Field label="機場">
             <select value={s.airport} onChange={(e) => {
@@ -139,9 +143,10 @@ export function MainMenu({ settings: s, onChange, onStart }: Props) {
               {KEY_HELP.map(([key, action]) => <div key={key}><dt>{key}</dt><dd>{action}</dd></div>)}
             </dl>
           </details>
-          <p className="legal">娛樂用途，不可用於真實飛行訓練或導航。</p>
+          <p className="legal" ref={end}>娛樂用途，不可用於真實飛行訓練或導航。</p>
         </div>
         <div className="launch">
+          <ScrollHint list={options} end={end} />
           <button className="start" onClick={onStart}>開始飛行</button>
         </div>
       </section>
