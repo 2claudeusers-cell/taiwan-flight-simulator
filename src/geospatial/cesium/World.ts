@@ -7,6 +7,7 @@ import 'cesium/Build/Cesium/Widgets/widgets.css';
 import type { Quality } from '../../config/settings';
 import { AIRPORTS, offsetPosition } from '../../game/airport/airports';
 import type { AirportId } from '../../game/airport/airports';
+import { City } from '../../game/city/city';
 import { DEG, smoothstep } from '../../game/physics/math';
 import { WEATHER, sunlight } from '../../game/weather/weather';
 import type { Weather } from '../../game/weather/weather';
@@ -15,6 +16,7 @@ import { TerrainSource } from '../terrain/TerrainSource';
 import { AirportBuildings } from './AirportBuildings';
 import { AirportLights } from './AirportLights';
 import { Atmosphere, CLOUD_PERIOD } from './Atmosphere';
+import { CityBuildings } from './CityBuildings';
 
 /** Offsets and directions in metres, east / north / up. */
 export type Enu = [number, number, number];
@@ -32,6 +34,8 @@ export class World {
   weather: Weather = WEATHER.clear;
   private readonly lights: AirportLights;
   private readonly buildings: AirportBuildings;
+  readonly city = new City();
+  private readonly cityBuildings: CityBuildings;
   private dark = false;
   private readonly frame = new Matrix4();
   private readonly rotation = new Matrix3();
@@ -77,11 +81,12 @@ export class World {
     }
 
     this.widget.creditDisplay.addStaticCredit(new Credit(
-      '機場圖資 © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap 貢獻者</a>', true,
+      '機場與臺北建物圖資 © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap 貢獻者</a>', true,
     ));
 
     this.atmosphere = new Atmosphere(scene);
     this.buildings = new AirportBuildings(scene);
+    this.cityBuildings = new CityBuildings(scene, this.city);
     this.lights = new AirportLights(scene);
   }
 
@@ -92,6 +97,7 @@ export class World {
     scene.msaaSamples = q.msaa;
     scene.highDynamicRange = q.hdr;
     if (scene.skyAtmosphere) scene.skyAtmosphere.perFragmentAtmosphere = q.hdr;
+    this.cityBuildings.detail = q.cityDetail;
     this.atmosphere.setQuality(q.cloudSteps, q.cloudScale);
   }
 
@@ -135,6 +141,7 @@ export class World {
     this.dark = local.z < Math.sin(6 * DEG) || this.weather.visibility < 8000;
 
     this.place = { lat, lon, alt };
+    this.city.approach(lat, lon);
     for (const i of [0, 1]) this.drift[i] = (this.drift[i] + this.wind[i] * dt) % CLOUD_PERIOD;
   }
 
@@ -160,6 +167,7 @@ export class World {
     );
     const eye = offsetPosition(lat, lon, offset[0], offset[1]);
     this.lights.update(this.dark, eye.lat, eye.lon, alt + offset[2]);
+    this.cityBuildings.update(eye.lat, eye.lon, this.weather.visibility, this.dark);
   }
 
   render() {
@@ -172,15 +180,21 @@ export class World {
       const layers = this.widget.imageryLayers;
       for (let i = 0; i < layers.length; i++) layers.get(i).brightness = daylight;
     }
-    this.buildings.setLight(
-      daylight, sunlight(this.weather, 0) * smoothstep(-0.02, 0.1, this.sun[2]), 1 - smoothstep(-0.05, 0.12, this.sun[2]),
-    );
+    const direct = sunlight(this.weather, 0) * smoothstep(-0.02, 0.1, this.sun[2]);
+    const night = 1 - smoothstep(-0.05, 0.12, this.sun[2]);
+    this.buildings.setLight(daylight, direct, night);
+    this.cityBuildings.setLight(daylight, direct, night);
     this.widget.resize();
     this.widget.render();
   }
 
+  /** While the loading screen is up, scenery may take longer per frame. */
+  set loading(on: boolean) {
+    this.cityBuildings.loading = on;
+  }
+
   get ready() {
-    return this.widget.scene.globe.tilesLoaded;
+    return this.widget.scene.globe.tilesLoaded && this.cityBuildings.settled(this.place.lat, this.place.lon);
   }
 
   destroy() {

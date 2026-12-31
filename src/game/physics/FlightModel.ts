@@ -15,7 +15,7 @@ export const FIXED_DT = 1 / 120;
 const EARTH_RADIUS = 6371000;
 const BODY_CONTACT_SPEED = 4;
 /** No building is taller than this above the airport (m). */
-const OBSTACLE_CEILING = 100;
+const OBSTACLE_CEILING = 520;
 
 /** Terrain height above sea level (m) at a position in radians. */
 export type GroundHeight = (lat: number, lon: number) => number;

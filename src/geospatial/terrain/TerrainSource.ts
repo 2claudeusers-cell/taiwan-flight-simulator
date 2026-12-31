@@ -1,5 +1,5 @@
 import { Credit, CustomHeightmapTerrainProvider, WebMercatorTilingScheme } from 'cesium';
-import { gradeTerrain, touchesAirport } from '../../game/airport/airports';
+import { gradeTerrain, touchesGraded } from '../../game/airport/airports';
 import { clamp } from '../../game/physics/math';
 
 const URL_BASE = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium';
@@ -180,7 +180,7 @@ export class TerrainSource {
         lons[i] = longitudeOfTile(x + i / (POSTS - 1), level);
         lats[i] = latitudeOfTile(y + i / (POSTS - 1), level);
       }
-      const graded = touchesAirport(lons[0], lats[POSTS - 1], lons[POSTS - 1], lats[0]);
+      const graded = touchesGraded(lons[0], lats[POSTS - 1], lons[POSTS - 1], lats[0]);
       for (let j = 0; j < POSTS; j++) {
         const py = ((y + j / (POSTS - 1)) * scale - sy) * TILE;
         for (let i = 0; i < POSTS; i++) {

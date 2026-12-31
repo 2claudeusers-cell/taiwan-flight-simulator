@@ -184,14 +184,16 @@ function build(id: AirportId, layout: Layout): Mesh {
 
 // Colours and window patterns come from the wall coordinates, so no textures are needed.
 // GLSL here has no block comments: Cesium's preprocessor cannot handle one-line ones.
-const SURFACE = `
+export const PATTERNS = `
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 float bar(float x, float period, float width) {
   float w = max(fwidth(x), 0.001);
   float d = abs(fract(x / period + 0.5) - 0.5) * period;
   float line = 1.0 - smoothstep(width * 0.5 - w * 0.5, width * 0.5 + w * 0.5, d);
   return mix(line, width / period, smoothstep(period * 0.35, period * 0.9, w));
-}
+}`;
+
+const SURFACE = `${PATTERNS}
 czm_material czm_getMaterial(czm_materialInput i) {
   czm_material m = czm_getDefaultMaterial(i);
   float style = floor(i.st.y / 1000.0);
@@ -234,7 +236,7 @@ czm_material czm_getMaterial(czm_materialInput i) {
   return m;
 }`;
 
-const FRAGMENT = `
+export const FRAGMENT = `
 in vec3 v_positionEC;
 in vec3 v_normalEC;
 in vec2 v_st;

@@ -18,13 +18,15 @@ export interface Quality {
   minScale: number;
   maxScale: number;
   tileCache: number;
+  /** Low city buildings are drawn up to this distance (m); tall ones always are. */
+  cityDetail: number;
 }
 
 export const QUALITY: Record<QualityId, Quality> = {
-  low: { label: '低', screenSpaceError: 4, msaa: 1, hdr: false, shadowMap: 0, cloudSteps: 30, cloudScale: 0.4, minScale: 0.5, maxScale: 0.8, tileCache: 80 },
-  medium: { label: '中', screenSpaceError: 2.7, msaa: 2, hdr: true, shadowMap: 1024, cloudSteps: 44, cloudScale: 0.45, minScale: 0.6, maxScale: 1, tileCache: 120 },
-  high: { label: '高', screenSpaceError: 2, msaa: 2, hdr: true, shadowMap: 2048, cloudSteps: 60, cloudScale: 0.5, minScale: 0.7, maxScale: 1.25, tileCache: 200 },
-  ultra: { label: '極高', screenSpaceError: 1.4, msaa: 4, hdr: true, shadowMap: 4096, cloudSteps: 90, cloudScale: 0.7, minScale: 0.85, maxScale: 2, tileCache: 300 },
+  low: { label: '低', screenSpaceError: 4, msaa: 1, hdr: false, shadowMap: 0, cloudSteps: 30, cloudScale: 0.4, minScale: 0.5, maxScale: 0.8, tileCache: 80, cityDetail: 2500 },
+  medium: { label: '中', screenSpaceError: 2.7, msaa: 2, hdr: true, shadowMap: 1024, cloudSteps: 44, cloudScale: 0.45, minScale: 0.6, maxScale: 1, tileCache: 120, cityDetail: 4000 },
+  high: { label: '高', screenSpaceError: 2, msaa: 2, hdr: true, shadowMap: 2048, cloudSteps: 60, cloudScale: 0.5, minScale: 0.7, maxScale: 1.25, tileCache: 200, cityDetail: 6500 },
+  ultra: { label: '極高', screenSpaceError: 1.4, msaa: 4, hdr: true, shadowMap: 4096, cloudSteps: 90, cloudScale: 0.7, minScale: 0.85, maxScale: 2, tileCache: 300, cityDetail: 12000 },
 };
 
 export interface FlightSettings {

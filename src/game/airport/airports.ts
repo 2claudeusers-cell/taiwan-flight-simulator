@@ -1,3 +1,4 @@
+import { cityGround, touchesCity } from '../city/ground';
 import { DEG, lerp, smoothstep } from '../physics/math';
 import { LAYOUTS } from './layouts';
 
@@ -152,16 +153,19 @@ const ZONES = Object.values(AIRPORTS).map(({ id, runways }) => {
   return { lat, lon, hull, runways, west: low.lon, south: low.lat, east: high.lon, north: high.lat };
 });
 
-/** True if a box (radians) could be affected by airport grading. */
-export function touchesAirport(west: number, south: number, east: number, north: number): boolean {
-  return ZONES.some((z) => z.west < east && z.east > west && z.south < north && z.north > south);
+/** True if a box (radians) contains ground that gradeTerrain changes. */
+export function touchesGraded(west: number, south: number, east: number, north: number): boolean {
+  return touchesCity(west, south, east, north) ||
+    ZONES.some((z) => z.west < east && z.east > west && z.south < north && z.north > south);
 }
 
 /**
  * Grades raw terrain to the published runway elevations. Global elevation data is too
  * coarse for smooth pavement, so airport ground is levelled and blends into the terrain around it.
+ * Central Taipei is brought down to street level first.
  */
-export function gradeTerrain(lat: number, lon: number, natural: number): number {
+export function gradeTerrain(lat: number, lon: number, raw: number): number {
+  const natural = cityGround(lat, lon, raw);
   for (const z of ZONES) {
     if (lat < z.south || lat > z.north || lon < z.west || lon > z.east) continue;
     const [x, y] = localOffset(z.lat, z.lon, lat, lon);

@@ -100,7 +100,10 @@ export class Game {
     this.cockpit = this.model.createCockpit();
     this.model.root.add(this.cockpit.root);
     this.layer.setModel(this.model, this.cfg.aero.b);
-    this.flight = new FlightModel(this.cfg, this.world.terrain.heightAt, hitsBuilding);
+    const { city } = this.world;
+    this.flight = new FlightModel(
+      this.cfg, this.world.terrain.heightAt, (lat, lon, alt) => hitsBuilding(lat, lon, alt) || city.hits(lat, lon, alt),
+    );
     this.camera = new CameraRig(this.cfg.camera, this.cockpit.eye);
     this.controls?.destroy();
     this.controls = new Controls(this.flight.input, this.cfg, this.command, () => this.flight.onGround);
@@ -140,6 +143,7 @@ export class Game {
     this.camera.reset(start.heading);
     this.world.setTime(s.hour);
     this.groundReady = false;
+    this.world.loading = true;
     this.primed = { lat: flight.lat, lon: flight.lon };
     void this.world.terrain.prime(flight.lat, flight.lon).then(() => (this.groundReady = true));
     this.loadStarted = performance.now();
@@ -304,6 +308,7 @@ export class Game {
     const done = this.groundReady && waited > 1 && this.world.ready;
     if (!done && waited < LOAD_TIMEOUT) return;
     // Without scenery the flight still works, over graded runways and a plain globe.
+    this.world.loading = false;
     this.controls!.enabled = true;
     this.pacer.settle();
     this.setStatus({ phase: 'flying', offline: this.world.terrain.failures > 0 && !this.groundReady });

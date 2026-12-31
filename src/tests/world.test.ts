@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { decodeTerrarium, mercatorTile, removeSpikes } from '../geospatial/terrain/TerrainSource';
-import { AIRPORTS, RUNWAYS, gradeTerrain, offsetPosition, runwayCoords, takeoffPosition, touchesAirport } from '../game/airport/airports';
+import { AIRPORTS, RUNWAYS, gradeTerrain, offsetPosition, runwayCoords, takeoffPosition, touchesGraded } from '../game/airport/airports';
 import { CameraRig } from '../game/camera/CameraRig';
 import { DEG, quatFromEuler } from '../game/physics/math';
 
@@ -19,8 +19,9 @@ describe('airports', () => {
   });
   it('leaves terrain alone away from airports and blends without steps', () => {
     expect(gradeTerrain(23.47 * DEG, 120.957 * DEG, 3952)).toBe(3952);
-    expect(touchesAirport(120.9 * DEG, 23.4 * DEG, 121 * DEG, 23.5 * DEG)).toBe(false);
-    const r = AIRPORTS.RCSS.runways[0];
+    expect(touchesGraded(120.9 * DEG, 23.4 * DEG, 121 * DEG, 23.5 * DEG)).toBe(false);
+    // Songshan would not do here: around it the city ground replaces the raw terrain.
+    const r = AIRPORTS.RCKH.runways[0];
     const mid = offsetPosition(r.ends[0].lat, r.ends[0].lon, 1300, 0);
     let previous = gradeTerrain(mid.lat, mid.lon, 60);
     for (let n = 5; n < 900; n += 5) {
