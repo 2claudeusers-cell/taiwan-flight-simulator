@@ -8,6 +8,8 @@ const TILE = 256;
 const MAX_SOURCE_LEVEL = 13;
 /** Each source tile feeds 4 x 4 Cesium tiles, which cuts requests by 16. */
 const LEVELS_PER_SOURCE = 2;
+/** Coarse level (about 280 m per pixel) used by the cockpit maps. */
+const MAP_LEVEL = 9;
 const POSTS = 65;
 const MAX_IN_FLIGHT = 24;
 const CACHE_TILES = 220;
@@ -70,12 +72,24 @@ export class TerrainSource {
     return gradeTerrain(lat, lon, natural);
   };
 
-  /** Loads the full-detail tiles around a position for the physics ground. */
-  async prime(lat: number, lon: number): Promise<void> {
-    const [x, y] = mercatorTile(lat, lon, MAX_SOURCE_LEVEL).map(Math.floor);
+  /** Coarse height for maps; NaN where no data has loaded, so maps can leave it blank. */
+  mapHeightAt = (lat: number, lon: number): number => {
+    const [x, y] = mercatorTile(lat, lon, MAP_LEVEL);
+    const tile = this.decoded.get(`${MAP_LEVEL}/${Math.floor(x)}/${Math.floor(y)}`);
+    return tile ? bilinear(tile, (x % 1) * TILE, (y % 1) * TILE) : NaN;
+  };
+
+  private around(level: number, lat: number, lon: number): Promise<unknown> {
+    const [x, y] = mercatorTile(lat, lon, level).map(Math.floor);
     const jobs: Promise<unknown>[] = [];
-    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) jobs.push(this.load(MAX_SOURCE_LEVEL, x + dx, y + dy));
-    await Promise.all(jobs);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) jobs.push(this.load(level, x + dx, y + dy));
+    return Promise.all(jobs);
+  }
+
+  /** Loads full detail around a position for the physics ground, and coarse data for the cockpit maps. */
+  async prime(lat: number, lon: number): Promise<void> {
+    void this.around(MAP_LEVEL, lat, lon);
+    await this.around(MAX_SOURCE_LEVEL, lat, lon);
   }
 
   private load(level: number, x: number, y: number): Promise<Float32Array | null> {

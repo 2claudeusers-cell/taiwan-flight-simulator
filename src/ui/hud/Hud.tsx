@@ -49,13 +49,13 @@ export function Hud({ game, status }: { game: Game; status: GameStatus }) {
     ctx.scale(ratio, ratio);
     let last = 0;
     game.onFrame = (g) => {
-      drawPfd(ctx, g.data, g.cfg);
+      if (!g.status.inside) drawPfd(ctx, g.data, g.cfg);
       const now = performance.now();
       // The text panels only need a few updates per second.
       if (now - last > 120) {
         last = now;
         setData(g.data);
-        setPerf(`${g.pacer.fps.toFixed(0)} FPS · ${Math.round(g.pacer.scale * 100)}%`);
+        setPerf(`${g.pacer.fps ? g.pacer.fps.toFixed(0) : '--'} FPS · ${Math.round(g.pacer.scale * 100)}%`);
       }
     };
     return () => {
@@ -81,13 +81,13 @@ export function Hud({ game, status }: { game: Game; status: GameStatus }) {
       {status.offline && <div className="notice">地形資料無法載入，目前以簡化地面飛行。請檢查網路連線。</div>}
       {warn && <div className="warning" role="alert">{warn}</div>}
       {tip && <div className="tip">{tip}</div>}
-      <canvas ref={canvas} className="pfd" aria-label="主飛行顯示器" />
-      <div className="systems">
+      <canvas ref={canvas} className="pfd" hidden={status.inside} aria-label="主飛行顯示器" />
+      <div className="systems" hidden={status.inside}>
         <Gauge label="油門" value={data.throttle} text={`${Math.round(data.throttle * 100)}%`} />
         <Gauge
           label={jet ? 'N1' : '轉速'}
           value={data.engine}
-          text={cfg.engine.kind === 'prop' ? `${Math.round((700 + (cfg.engine.maxRpm - 700) * data.engine) / 10) * 10}` : `${(20 + 80 * data.engine).toFixed(0)}%`}
+          text={jet ? `${data.engineSpeed.toFixed(0)}%` : `${Math.round(data.engineSpeed / 10) * 10}`}
         />
         <Gauge label="燃油" value={data.fuelKg / cfg.fuelCapacity} text={`${data.fuelKg.toFixed(0)} kg`} />
         <div className="states">

@@ -1,6 +1,6 @@
 import {
   ACESFilmicToneMapping, BackSide, Color, DirectionalLight, Mesh, PCFShadowMap, PMREMGenerator, PerspectiveCamera,
-  PlaneGeometry, Scene, ShaderMaterial, ShadowMaterial, SphereGeometry, Vector3, WebGLRenderer,
+  PlaneGeometry, PointLight, Scene, ShaderMaterial, ShadowMaterial, SphereGeometry, Vector3, WebGLRenderer,
 } from 'three';
 import type { WebGLRenderTarget } from 'three';
 import type { AircraftModel } from '../game/aircraft/models/types';
@@ -18,6 +18,8 @@ export class AircraftLayer {
   readonly camera = new PerspectiveCamera(50, 1, 0.3, 4000);
   private readonly scene = new Scene();
   private readonly sunLight = new DirectionalLight('#ffffff', 3);
+  /** Dim cabin light at night. Always in the scene, so switching views does not recompile shaders. */
+  private readonly cabinLight = new PointLight('#ffc98f', 0, 3, 2);
   private readonly shadowPlane: Mesh<PlaneGeometry, ShadowMaterial>;
   private readonly pmrem: PMREMGenerator;
   private readonly skyScene = new Scene();
@@ -27,6 +29,8 @@ export class AircraftLayer {
   private model: AircraftModel | null = null;
   private size = 20;
   private scale = 1;
+  private inside = false;
+  private fence: WebGLSync | null = null;
 
   constructor(private readonly container: HTMLElement) {
     this.renderer = new WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'high-performance' });
@@ -38,7 +42,7 @@ export class AircraftLayer {
     this.sunLight.castShadow = true;
     this.sunLight.shadow.bias = -0.0004;
     this.sunLight.shadow.normalBias = 0.03;
-    this.scene.add(this.sunLight, this.sunLight.target);
+    this.scene.add(this.sunLight, this.sunLight.target, this.cabinLight);
 
     this.shadowPlane = new Mesh(new PlaneGeometry(1, 1), new ShadowMaterial({ opacity: 0.5, depthWrite: false }));
     this.shadowPlane.rotation.x = -Math.PI / 2;
@@ -74,8 +78,17 @@ export class AircraftLayer {
     this.model = model;
     this.size = wingspan;
     this.scene.add(model.root);
+    this.setInside(false);
+  }
+
+  /** Cockpit view: closer near plane, sharper shadows around the pilot, less sky light in the cabin. */
+  setInside(inside: boolean) {
+    this.inside = inside;
+    this.camera.near = inside ? 0.03 : 0.3;
+    this.scene.environmentIntensity = inside ? 0.85 : 1;
+    for (const o of this.model?.exterior ?? []) o.visible = !inside;
     const s = this.sunLight.shadow.camera;
-    const r = wingspan * 0.75;
+    const r = inside ? 2 : this.size * 0.75;
     s.left = s.bottom = -r;
     s.right = s.top = r;
   }
@@ -119,10 +132,15 @@ export class AircraftLayer {
     this.sunLight.color.setRGB(1, 1 - 0.42 * warm, 1 - 0.72 * warm);
     this.sunLight.intensity = 0.22 + 3.2 * smoothstep(-0.04, 0.22, dir.y);
 
+    this.cabinLight.intensity = this.inside ? 0.45 * (1 - day) : 0;
+    this.cabinLight.position.copy(this.camera.position).addScaledVector(this.camera.up, 0.3);
+
     const drop = clamp(agl / lit.y, 0, 2500);
-    this.sunLight.position.copy(lit).multiplyScalar(this.size * 1.5);
+    this.sunLight.target.position.set(0, 0, 0);
+    if (this.inside) this.sunLight.target.position.copy(this.camera.position);
+    this.sunLight.position.copy(lit).multiplyScalar(this.size * 1.5).add(this.sunLight.target.position);
     this.sunLight.shadow.camera.near = 0.5;
-    this.sunLight.shadow.camera.far = this.size * 3 + drop;
+    this.sunLight.shadow.camera.far = this.size * 3 + (this.inside ? 0 : drop);
     this.sunLight.shadow.camera.updateProjectionMatrix();
 
     this.shadowPlane.position.copy(lit).multiplyScalar(-agl / lit.y);
@@ -130,7 +148,7 @@ export class AircraftLayer {
     this.shadowPlane.scale.setScalar(this.size * 6);
     // Fades with height, as haze and distance soften real shadows.
     this.shadowPlane.material.opacity = 0.62 * smoothstep(0.02, 0.2, dir.y) * (1 - smoothstep(150, 900, agl));
-    this.shadowPlane.visible = this.renderer.shadowMap.enabled && this.shadowPlane.material.opacity > 0.01;
+    this.shadowPlane.visible = !this.inside && this.renderer.shadowMap.enabled && this.shadowPlane.material.opacity > 0.01;
 
     if (dir.distanceTo(this.environmentSun) < 0.02) return;
     this.environmentSun.copy(dir);
@@ -165,6 +183,20 @@ export class AircraftLayer {
 
   render() {
     this.renderer.render(this.scene, this.camera);
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (this.fence) gl.deleteSync(this.fence);
+    this.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+  }
+
+  /**
+   * True while the GPU is still drawing the previous frame. Starting another one then only
+   * builds a queue, and the next texture upload has to wait for all of it, which shows as stutter.
+   */
+  get busy(): boolean {
+    if (!this.fence) return false;
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    return !gl.isContextLost() && gl.getSyncParameter(this.fence, gl.SYNC_STATUS) !== gl.SIGNALED;
   }
 
   destroy() {

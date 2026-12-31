@@ -78,6 +78,12 @@ export function MainMenu({ settings: s, onChange, onStart }: Props) {
             <option value="air">空中，高度約 3,000 呎</option>
           </select>
         </Field>
+        <Field label="導航目的地">
+          <select value={s.destination} onChange={(e) => set({ destination: e.target.value as FlightSettings['destination'] })}>
+            <option value="nearest">最近的機場</option>
+            {Object.values(AIRPORTS).map((a) => <option key={a.id} value={a.id}>{a.name}（{a.id}）</option>)}
+          </select>
+        </Field>
         <Field label={`當地時間　${clock(s.hour)}`}>
           <input type="range" min={0} max={23.75} step={0.25} value={s.hour} onChange={(e) => set({ hour: Number(e.target.value) })} />
         </Field>

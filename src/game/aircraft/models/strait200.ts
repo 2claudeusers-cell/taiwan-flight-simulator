@@ -7,6 +7,7 @@ import { bladeGeometry, controlSurface, deflect, loftFuselage, solid, twoSided, 
 import type { Hinged, Station, WingSection } from '../../../rendering/geometry';
 import { SkinPainter, lamp, matte, metal, paint } from '../../../rendering/materials';
 import { DEG, approach } from '../../physics/math';
+import { createStraitCockpit } from '../cockpit/straitCockpit';
 import { animateLamps } from './types';
 import type { AircraftModel, Lamps } from './types';
 
@@ -190,7 +191,8 @@ export function createStrait200(): AircraftModel {
   const dark = twoSided(matte('#16191c'));
   const rubber = matte('#131313', 0.95);
 
-  root.add(solid(loftFuselage(FUSELAGE, { around: 72, along: 110 }).skin, paint('#ffffff', { ...livery(), roughness: 1 })));
+  const body = solid(loftFuselage(FUSELAGE, { around: 72, along: 110 }).skin, paint('#ffffff', { ...livery(), roughness: 1 }));
+  root.add(body);
 
   // Wing-body fairing.
   const fairing = solid(new SphereGeometry(1, 40, 24), grey);
@@ -351,6 +353,8 @@ export function createStrait200(): AircraftModel {
   let compression = 0;
   return {
     root,
+    exterior: [body],
+    createCockpit: () => createStraitCockpit(FUSELAGE),
     animate(data, s, dt, time) {
       spin += (0.6 + data.engine * 7) * 2 * Math.PI * dt;
       for (const fan of engines) fan.rotation.z = -spin;

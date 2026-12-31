@@ -177,3 +177,5 @@ button { cursor: pointer; }
   .pfd { width: 285px; height: 210px; }
   .systems { width: 230px; }
 }
+
+[hidden] { display: none !important; }

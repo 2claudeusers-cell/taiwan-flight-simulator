@@ -39,6 +39,8 @@ export interface FlightSettings {
   runway: number;
   end: 0 | 1;
   start: 'runway' | 'air';
+  /** Airport the GPS guides to. */
+  destination: AirportId | 'nearest';
   /** Taiwan local time in hours. */
   hour: number;
   sky: SkyId;
@@ -53,6 +55,7 @@ export const DEFAULT_SETTINGS: FlightSettings = {
   runway: 0,
   end: 0,
   start: 'runway',
+  destination: 'nearest',
   hour: 9.5,
   sky: 'few',
   windFromDeg: 90,

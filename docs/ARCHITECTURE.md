@@ -59,12 +59,26 @@ npm run preview
 
 目前沒有安裝 Rapier。起落架屬於飛行模型的一部分；Rapier 會在有建築碰撞需求時加入。
 
+## 3D 駕駛艙
+
+`src/game/aircraft/cockpit` 為每架飛機建立駕駛艙，按 C 切換。進入後隱藏外部機身和畫面上的儀表。
+
+- 所有儀表只讀 `CockpitFrame`：`FlightData`、實際舵面位置、導航計算、地形。沒有自行產生的數值。
+- Swallow 180：指針式空速表、地平儀、高度表、轉彎側滑儀、航向儀、升降速度表、轉速表、燃油表、襟翼表、磁羅盤，另有 GPS。
+- Strait 200：主飛行顯示器、導航顯示器、發動機與系統顯示器。兩側螢幕顯示相同內容。
+- GPS 和導航顯示器的地形來自概略高程圖磚（第 9 級）。尚未載入的區域留黑，不會畫成海。
+- 指針角度在 `gaugeMath.ts`、距離與方位在 `navigation.ts`，兩者都有自動測試。
+
+簡化：航向與方位都是真北，沒有磁差；兩具發動機共用油門，所以讀數相同；頂板旋鈕只是裝飾，不能操作。
+
+**幀節奏：** GPU 滿載時，更新螢幕貼圖必須等佇列中的畫面全部完成，造成卡頓。因此上一幀還沒畫完時不送出新的一幀（`AircraftLayer.busy`），客機每幀最多更新一個螢幕。
+
 ## 目錄
 
 ```
 src/app            頁面切換
 src/config         畫質與飛行設定
-src/game           主迴圈、aircraft、physics、camera、controls、airport
+src/game           主迴圈、aircraft（含 cockpit）、physics、camera、controls、airport、navigation
 src/geospatial     cesium、terrain、imagery
 src/rendering      Three.js 圖層、造型工具、材質、動態解析度
 src/ui             menus、hud

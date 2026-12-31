@@ -1,9 +1,14 @@
-import type { Group, Sprite } from 'three';
+import type { Group, Object3D, Sprite } from 'three';
 import type { FlightData } from '../../physics/FlightModel';
 import type { Surfaces } from '../../physics/aero';
+import type { Cockpit } from '../cockpit/types';
 
 export interface AircraftModel {
   root: Group;
+  /** Parts that would block the view from inside; hidden in the cockpit view. */
+  exterior: Object3D[];
+  /** Built only for flight, because its displays need memory. */
+  createCockpit(): Cockpit;
   /** Applies flight state to moving parts. */
   animate(data: FlightData, surfaces: Surfaces, dt: number, time: number): void;
 }

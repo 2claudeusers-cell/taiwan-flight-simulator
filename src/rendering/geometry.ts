@@ -60,6 +60,10 @@ export interface LoftOptions {
   lines?: number[];
   around?: number;
   along?: number;
+  /** Only build this stretch of the fuselage. */
+  range?: [number, number];
+  /** Moves the surface inward (m), for cabin linings. */
+  inset?: number;
 }
 
 export function loftFuselage(stations: Station[], options: LoftOptions = {}) {
@@ -69,12 +73,17 @@ export function loftFuselage(stations: Station[], options: LoftOptions = {}) {
   const zs = new Set<number>([...stations.map((s) => s.z), ...(options.lines ?? [])]);
   // Denser towards the nose, where curvature is highest.
   for (let i = 0; i <= along; i++) zs.add(z0 + (z1 - z0) * (i / along) ** 1.35);
-  const rows = [...zs].sort((a, b) => a - b).filter((z, i, all) => i === 0 || z - all[i - 1] > 1e-4);
+  const rows = [...zs].sort((a, b) => a - b).filter((z, i, all) => i === 0 || z - all[i - 1] > 1e-4)
+    .filter((z) => !options.range || (z >= options.range[0] && z <= options.range[1]));
+  const inset = options.inset ?? 0;
 
   const positions: number[] = [];
   const uvs: number[] = [];
   for (const z of rows) {
     const s = sampleStations(stations, z);
+    s.w -= inset;
+    s.top -= inset;
+    s.bottom -= inset;
     for (let j = 0; j <= around; j++) {
       positions.push(...sectionPoint(s, (j / around) * 2 * Math.PI));
       uvs.push((z - z0) / (z1 - z0), j / around);

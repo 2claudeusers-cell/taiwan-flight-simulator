@@ -1,5 +1,5 @@
 import type { AircraftConfig, ContactPoint } from '../aircraft/config';
-import { aeroForces, stallAngle, thrust } from './aero';
+import { aeroForces, engineSpeed, stallAngle, thrust } from './aero';
 import type { AeroResult, Surfaces } from './aero';
 import { FlightAssist } from './assist';
 import type { Stick } from './assist';
@@ -57,6 +57,8 @@ export interface FlightData {
   mach: number;
   verticalSpeedFpm: number;
   headingDeg: number;
+  /** Rate of heading change, positive to the right (deg/s). */
+  turnRateDeg: number;
   pitchDeg: number;
   rollDeg: number;
   alphaDeg: number;
@@ -69,7 +71,12 @@ export interface FlightData {
   throttle: number;
   /** Engine output 0..1. */
   engine: number;
+  /** Propeller RPM, or N1 in percent for jets. */
+  engineSpeed: number;
   fuelKg: number;
+  /** Wind at the aircraft, without gusts. */
+  windFromDeg: number;
+  windKt: number;
   flaps: number;
   flapLabel: string;
   gear: number;
@@ -105,6 +112,7 @@ export class FlightModel {
   private aero: AeroResult;
   private loadFactor = 1;
   private groundAlt = 0;
+  private windSpeed = 0;
 
   constructor(readonly cfg: AircraftConfig, private readonly ground: GroundHeight = () => 0) {
     this.assist = new FlightAssist(cfg);
@@ -222,6 +230,7 @@ export class FlightModel {
     const agl = this.alt - this.groundAlt;
     const shear = clamp(0.6 + agl / 250, 0.6, 1);
     const ws = this.wind.speed * shear;
+    this.windSpeed = ws;
     const windNed: Vec3 = [
       -Math.cos(this.wind.from) * ws + this.gust[0],
       -Math.sin(this.wind.from) * ws + this.gust[1],
@@ -393,6 +402,7 @@ export class FlightModel {
       mach: airspeed / air.speedOfSound,
       verticalSpeedFpm: -ned[2] * M_TO_FT * 60,
       headingDeg: ((e.yaw / DEG) % 360 + 360) % 360,
+      turnRateDeg: (this.omega[1] * Math.sin(e.roll) + this.omega[2] * Math.cos(e.roll)) / Math.max(0.1, Math.cos(e.pitch)) / DEG,
       pitchDeg: e.pitch / DEG,
       rollDeg: e.roll / DEG,
       alphaDeg: alpha / DEG,
@@ -404,7 +414,10 @@ export class FlightModel {
       onGround: this.onGround,
       throttle: this.input.throttle,
       engine: this.engine,
+      engineSpeed: engineSpeed(this.cfg.engine, this.engine),
       fuelKg: this.fuel,
+      windFromDeg: ((this.wind.from / DEG) % 360 + 360) % 360,
+      windKt: this.windSpeed * MS_TO_KT,
       flaps: this.surfaces.flaps,
       flapLabel: this.cfg.flaps.detents[this.input.flapDetent].label,
       gear: this.surfaces.gear,

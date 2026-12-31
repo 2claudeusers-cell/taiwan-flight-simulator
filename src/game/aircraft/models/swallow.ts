@@ -4,9 +4,10 @@ import {
 } from 'three';
 import type { Material } from 'three';
 import { bladeGeometry, controlSurface, deflect, loftFuselage, solid, twoSided, wingPanel } from '../../../rendering/geometry';
-import type { Station, WingSection } from '../../../rendering/geometry';
+import type { LoftOptions, Station, WingSection } from '../../../rendering/geometry';
 import { SkinPainter, glass, lamp, matte, metal, paint } from '../../../rendering/materials';
 import { DEG } from '../../physics/math';
+import { createSwallowCockpit } from '../cockpit/swallowCockpit';
 import { animateLamps } from './types';
 import type { AircraftModel, Lamps } from './types';
 
@@ -22,6 +23,17 @@ const FUSELAGE: Station[] = [
   { z: 3.6, y: 0.1, w: 0.21, top: 0.27, bottom: 0.2, n: 2.2 },
   { z: 5.05, y: 0.16, w: 0.06, top: 0.14, bottom: 0.1, n: 2 },
 ];
+
+/** Window openings, shared by the outer skin and the cabin lining. */
+const WINDOWS: LoftOptions = {
+  lines: [-1.1, -0.44, -0.38, 0.36, 0.46, 1.02, 1.3, 1.95],
+  isGlass: (z, phi) => {
+    const a = Math.abs(phi - Math.PI) / DEG;
+    if (z > -1.1 && z < -0.44) return a < 61;
+    if ((z > -0.38 && z < 0.36) || (z > 0.46 && z < 1.02)) return a > 39 && a < 67;
+    return z > 1.3 && z < 1.95 && a < 44;
+  },
+};
 
 const WING: WingSection[] = [
   { span: 0, y: 0.92, z: -0.55, chord: 1.63, t: 0.13 },
@@ -114,32 +126,26 @@ export function createSwallow(): AircraftModel {
   const chrome = metal('#d9dcdf', 0.14);
   const alloy = metal('#9da2a6', 0.35);
 
-  const offTop = (phi: number) => Math.abs(phi - Math.PI) / DEG;
-  const body = loftFuselage(FUSELAGE, {
-    lines: [-1.1, -0.5, -0.38, 0.36, 0.46, 1.02, 1.3, 1.95],
-    isGlass: (z, phi) => {
-      const a = offTop(phi);
-      if (z > -1.1 && z < -0.5) return a < 61;
-      if ((z > -0.38 && z < 0.36) || (z > 0.46 && z < 1.02)) return a > 39 && a < 67;
-      return z > 1.3 && z < 1.95 && a < 44;
-    },
-  });
+  const body = loftFuselage(FUSELAGE, WINDOWS);
   root.add(solid(body.skin, paint('#ffffff', { map: livery(), side: DoubleSide })));
   const windows = new Mesh(body.glass, glass(0.32, '#1a3038'));
   windows.renderOrder = 2;
   root.add(windows);
 
   // Cabin.
-  const box = (w: number, h: number, d: number, x: number, y: number, z: number, m: Material) => {
+  // A simple panel for the outside view; the cockpit view has its own detailed one.
+  const dashboard = new Group();
+  root.add(dashboard);
+  const box = (w: number, h: number, d: number, x: number, y: number, z: number, m: Material, parent = root) => {
     const b = solid(new BoxGeometry(w, h, d), m);
     b.position.set(x, y, z);
-    root.add(b);
+    parent.add(b);
     return b;
   };
   const seat = matte('#6b4a34', 0.7);
   box(1.0, 0.05, 2.4, 0, -0.42, 0.1, dark);
-  box(0.98, 0.34, 0.12, 0, 0.22, -0.98, dark);
-  box(1.0, 0.05, 0.3, 0, 0.4, -0.95, dark);
+  box(0.98, 0.34, 0.12, 0, 0.22, -0.98, dark, dashboard);
+  box(1.0, 0.05, 0.3, 0, 0.4, -0.95, dark, dashboard);
   for (const x of [-0.27, 0.27]) {
     for (const z of [0, 0.85]) {
       box(0.44, 0.12, 0.46, x, -0.16, z, seat);
@@ -149,7 +155,7 @@ export function createSwallow(): AircraftModel {
     const yoke = solid(new TorusGeometry(0.11, 0.014, 8, 20, Math.PI), dark);
     yoke.position.set(x, 0.14, -0.72);
     yoke.rotation.z = Math.PI;
-    root.add(yoke, tube(new Vector3(x, 0.14, -0.72), new Vector3(x, 0.17, -0.95), 0.012, alloy));
+    dashboard.add(yoke, tube(new Vector3(x, 0.14, -0.72), new Vector3(x, 0.17, -0.95), 0.012, alloy));
   }
 
   // Wing, struts and tail.
@@ -256,6 +262,8 @@ export function createSwallow(): AircraftModel {
   let spin = 0;
   return {
     root,
+    exterior: [dashboard],
+    createCockpit: () => createSwallowCockpit(FUSELAGE, WINDOWS),
     animate(data, s, dt, time) {
       // Slow the visible rotation at speed so it does not flicker against the frame rate.
       const rps = data.engine * 45;

@@ -130,6 +130,14 @@ function jetThrust(e: JetEngine, level: number, v: number, air: Air): number {
   return e.count * e.thrust * level * Math.pow(air.sigma, 0.9) * Math.max(0.2, 1 - 0.35 * mach);
 }
 
+/** Shaft speed shown to the pilot: RPM for propellers, N1 percent for jets. */
+export function engineSpeed(e: PropEngine | JetEngine, level: number): number {
+  const [max, idleFraction] = e.kind === 'prop' ? [e.maxRpm, 0.27] : [100, 0.21];
+  // Below idle the engine is running down, for example without fuel.
+  if (level <= e.idle) return (max * idleFraction * level) / e.idle;
+  return max * (idleFraction + ((1 - idleFraction) * (level - e.idle)) / (1 - e.idle));
+}
+
 /** Total thrust (N) for an engine level between 0 and 1. */
 export const thrust = (e: PropEngine | JetEngine, level: number, airspeed: number, air: Air) =>
   e.kind === 'prop' ? propThrust(e, level, airspeed, air) : jetThrust(e, level, airspeed, air);

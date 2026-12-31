@@ -7,15 +7,17 @@ import { AIRCRAFT } from './aircraft/config';
 import type { AircraftConfig, AircraftId } from './aircraft/config';
 import { createStrait200 } from './aircraft/models/strait200';
 import { createSwallow } from './aircraft/models/swallow';
+import type { Cockpit } from './aircraft/cockpit/types';
 import type { AircraftModel } from './aircraft/models/types';
 import { AIRPORTS, offsetPosition, takeoffPosition } from './airport/airports';
 import { CAMERA_LABEL, CameraRig } from './camera/CameraRig';
 import type { CameraSubject } from './camera/CameraRig';
 import { Controls } from './controls/Controls';
 import type { Command } from './controls/Controls';
+import { navigate } from './navigation/navigation';
 import { FlightModel } from './physics/FlightModel';
 import type { FlightData } from './physics/FlightModel';
-import { DEG, MS_TO_KT, clamp, eulerFromQuat } from './physics/math';
+import { DEG, MS_TO_KT, clamp, eulerFromQuat, smoothstep } from './physics/math';
 
 export type Phase = 'loading' | 'flying' | 'paused' | 'crashed';
 
@@ -24,12 +26,13 @@ export interface GameStatus {
   progress: string;
   assist: boolean;
   camera: string;
+  /** True in the cockpit, where the instruments replace the screen overlay. */
+  inside: boolean;
   help: boolean;
   offline: boolean;
 }
 
 const MODELS: Record<AircraftId, () => AircraftModel> = { swallow: createSwallow, strait200: createStrait200 };
-const FOV = 50 * DEG;
 const LOAD_TIMEOUT = 20;
 
 export class Game {
@@ -43,10 +46,11 @@ export class Game {
   /** Called after each frame; the HUD draws from here. */
   onFrame: ((game: Game) => void) | null = null;
 
-  status: GameStatus = { phase: 'loading', progress: '', assist: true, camera: CAMERA_LABEL.chase, help: false, offline: false };
+  status: GameStatus = { phase: 'loading', progress: '', assist: true, camera: CAMERA_LABEL.chase, inside: false, help: false, offline: false };
   private readonly listeners = new Set<() => void>();
   private settings!: FlightSettings;
   private model!: AircraftModel;
+  private cockpit!: Cockpit;
   private camera!: CameraRig;
   private controls: Controls | null = null;
   private raf = 0;
@@ -85,9 +89,11 @@ export class Game {
     this.applyResolution();
 
     this.model = MODELS[settings.aircraft]();
+    this.cockpit = this.model.createCockpit();
+    this.model.root.add(this.cockpit.root);
     this.layer.setModel(this.model, this.cfg.aero.b);
     this.flight = new FlightModel(this.cfg, this.world.terrain.heightAt);
-    this.camera = new CameraRig(this.cfg.camera);
+    this.camera = new CameraRig(this.cfg.camera, this.cockpit.eye);
     this.controls?.destroy();
     this.controls = new Controls(this.flight.input, this.cfg, this.command, () => this.flight.onGround);
     this.respawn();
@@ -126,7 +132,16 @@ export class Game {
     void this.world.terrain.prime(flight.lat, flight.lon).then(() => (this.groundReady = true));
     this.loadStarted = performance.now();
     this.controls!.enabled = false;
-    this.setStatus({ phase: 'loading', progress: '載入臺灣地形與影像', camera: CAMERA_LABEL.chase, assist: flight.assistEnabled });
+    this.applyView();
+    this.setStatus({ phase: 'loading', progress: '載入臺灣地形與影像', assist: flight.assistEnabled });
+  }
+
+  private applyView() {
+    const { mode } = this.camera;
+    const inside = mode === 'cockpit';
+    this.cockpit.root.visible = inside;
+    this.layer.setInside(inside);
+    this.setStatus({ camera: CAMERA_LABEL[mode], inside });
   }
 
   private readonly command = (c: Command) => {
@@ -140,7 +155,7 @@ export class Game {
     if (c === 'help') this.setStatus({ help: !this.status.help });
     if (c === 'camera') {
       this.camera.next(this.subject());
-      this.setStatus({ camera: CAMERA_LABEL[this.camera.mode] });
+      this.applyView();
     }
     if (c === 'assist') {
       this.flight.assistEnabled = !this.flight.assistEnabled;
@@ -174,6 +189,7 @@ export class Game {
     return {
       yaw: e.yaw,
       pitch: e.pitch,
+      attitude: pose.q,
       velocity: flight.velocityNed,
       groundBelow: (east, north) => {
         const p = offsetPosition(pose.lat, pose.lon, east, north);
@@ -184,6 +200,8 @@ export class Game {
 
   private readonly frame = (now: number) => {
     this.raf = requestAnimationFrame(this.frame);
+    // Never wait longer than a tenth of a second, whatever the driver reports.
+    if (this.layer.busy && now - this.last < 100) return;
     const dt = clamp((now - this.last) / 1000, 0, 0.1);
     if (this.status.phase === 'flying' && this.pacer.frame((now - this.last) / 1000)) this.applyResolution();
     this.last = now;
@@ -213,18 +231,26 @@ export class Game {
     const place = flight.renderPose();
     const pose = this.camera.update(this.subject(), this.status.phase === 'crashed' ? dt : moving || 0.0001);
     world.update(place.lat, place.lon, place.alt, moving);
-    world.setCamera(pose.offset, pose.direction, pose.up, FOV, 1);
+    world.setCamera(pose.offset, pose.direction, pose.up, pose.fov, 1);
     world.render();
 
     this.model.animate(this.data, flight.surfaces, moving, this.clock);
+    if (this.cockpit.root.visible) {
+      const { data } = this;
+      this.cockpit.update({
+        data, surfaces: flight.surfaces, dt, ground: world.terrain.mapHeightAt,
+        nav: navigate(data.lat, data.lon, data.groundSpeedKt, this.settings.destination),
+        night: 1 - smoothstep(-0.1, 0.12, world.sun[2]),
+      });
+    }
     layer.setAttitude(place.q);
-    layer.setSun(world.sun, place.alt - world.terrain.heightAt(place.lat, place.lon));
-    layer.camera.fov = FOV / DEG;
+    layer.camera.fov = pose.fov / DEG;
     layer.camera.position.set(pose.offset[0], pose.offset[2], -pose.offset[1]);
     layer.camera.up.set(pose.up[0], pose.up[2], -pose.up[1]);
     layer.camera.lookAt(
       pose.offset[0] + pose.direction[0], pose.offset[2] + pose.direction[2], -pose.offset[1] - pose.direction[1],
     );
+    layer.setSun(world.sun, place.alt - world.terrain.heightAt(place.lat, place.lon));
     layer.resize();
     layer.render();
 

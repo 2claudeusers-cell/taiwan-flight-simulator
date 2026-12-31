@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { decodeTerrarium, mercatorTile } from '../geospatial/terrain/TerrainSource';
 import { AIRPORTS, RUNWAYS, gradeTerrain, offsetPosition, runwayCoords, takeoffPosition, touchesAirport } from '../game/airport/airports';
 import { CameraRig } from '../game/camera/CameraRig';
-import { DEG } from '../game/physics/math';
+import { DEG, quatFromEuler } from '../game/physics/math';
 
 describe('airports', () => {
   it('derives lengths and headings that match published values', () => {
@@ -55,7 +55,7 @@ describe('terrain tiles', () => {
 });
 
 describe('camera', () => {
-  const subject = { yaw: 0, pitch: 0, velocity: [60, 0, 0] as [number, number, number], groundBelow: () => -300 };
+  const subject = { yaw: 0, pitch: 0, attitude: quatFromEuler({ roll: 0, pitch: 0, yaw: 0 }), velocity: [60, 0, 0] as [number, number, number], groundBelow: () => -300 };
   it('sits behind and above the aircraft and looks at it', () => {
     const rig = new CameraRig({ distance: 13, height: 3 });
     rig.reset(0);
