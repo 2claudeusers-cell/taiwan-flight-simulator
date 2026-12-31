@@ -1,5 +1,6 @@
 import { clamp } from '../game/physics/math';
 
+const TARGET_MS = 1000 / 60;
 const SLOW_MS = 20;
 const FAST_MS = 17.4;
 const WINDOW = 0.75;
@@ -15,6 +16,8 @@ export class FramePacer {
   private fastWindows = 0;
   /** Resolution and frame time before the current run of reductions. */
   private trial: { scale: number; ms: number; cuts: number } | null = null;
+  /** Frame time at which reductions were found useless; 0 while there is no such finding. */
+  private accepted = 0;
 
   constructor(private min: number, private max: number) {
     this.scale = max;
@@ -32,6 +35,7 @@ export class FramePacer {
     this.frames = this.elapsed = this.fastWindows = 0;
     this.hold = seconds;
     this.trial = null;
+    this.accepted = 0;
   }
 
   /** Returns true when the resolution should change. */
@@ -48,7 +52,10 @@ export class FramePacer {
     this.fps = 1000 / ms;
     this.hold = Math.max(0, this.hold - this.elapsed);
     this.frames = this.elapsed = 0;
+    // A much heavier view or a larger window makes the old finding worthless.
+    if (this.accepted && ms > this.accepted * 1.25) this.hold = this.accepted = 0;
     if (this.hold > 0) return false;
+    this.accepted = 0;
 
     const before = this.scale;
     if (ms > SLOW_MS) {
@@ -59,8 +66,11 @@ export class FramePacer {
         this.scale = this.trial.scale;
         this.trial = null;
         this.hold = 60;
+        this.accepted = ms;
       } else {
-        this.scale = clamp(this.scale * 0.92, this.min, this.max);
+        // Displays show whole refreshes only, so small savings can stay invisible. The further
+        // from the target, the bigger the cut, and three cuts give a clear answer.
+        this.scale = clamp(this.scale * clamp(Math.sqrt(TARGET_MS / ms), 0.75, 0.92), this.min, this.max);
         this.trial.cuts++;
       }
     } else {
