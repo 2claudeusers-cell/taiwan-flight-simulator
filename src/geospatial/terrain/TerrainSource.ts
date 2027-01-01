@@ -41,6 +41,57 @@ export function removeSpikes(heights: Float32Array, size: number, radius: number
   }
 }
 
+/** The coarser levels contain false towers; the finest one does not. */
+const TOWER_LEVELS = [9, 12];
+
+/**
+ * Removes towers: groups of wrong points in the coarser levels, up to 2500 m high and 300 m wide,
+ * on plains and along the coast. `radius` is about 280 m in pixels. Steep islets look the same, so
+ * `isReal` decides about each suspect, given its position in the tile and its height.
+ */
+export async function removeTowers(
+  heights: Float32Array, size: number, radius: number, isReal: (x: number, y: number, height: number) => Promise<boolean>,
+): Promise<void> {
+  const ring = Array.from({ length: 12 }, (_, i) => {
+    const a = (i / 12) * 2 * Math.PI;
+    return [Math.round(radius * Math.cos(a)), Math.round(radius * Math.sin(a))];
+  });
+  const at = (x: number, y: number) => heights[clamp(y, 0, size - 1) * size + clamp(x, 0, size - 1)];
+  const real: { x: number; y: number }[] = [];
+  const near = (list: { x: number; y: number }[], x: number, y: number) => list.some((p) => Math.hypot(p.x - x, p.y - y) < radius);
+  // What stands close to a tower only shows once the tower is gone.
+  for (let pass = 0; pass < 4; pass++) {
+    const suspects: { x: number; y: number; h: number; edge: number; ground: number }[] = [];
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const h = at(x, y);
+        if (h < 45 || (h - at(x - radius, y) < 40 && h - at(x + radius, y) < 40)) continue;
+        const around = ring.map(([dx, dy]) => at(x + dx, y + dy)).sort((p, q) => p - q);
+        const edge = around[10];
+        if (edge < 150 && h - edge > (edge < 20 ? 40 : edge < 45 ? 60 : 110) && !near(real, x, y)) {
+          suspects.push({ x, y, h, edge, ground: (around[5] + around[6]) / 2 });
+        }
+      }
+    }
+    suspects.sort((p, q) => q.h - p.h);
+    const cleared: typeof real = [];
+    for (const s of suspects) {
+      // The other points of the same hill or tower.
+      if (near(real, s.x, s.y) || near(cleared, s.x, s.y)) continue;
+      const confirmed = await isReal(s.x, s.y, s.h);
+      (confirmed ? real : cleared).push(s);
+      if (confirmed) continue;
+      // Everything inside the ring that is higher than the ring belongs to the tower.
+      for (let y = Math.max(0, s.y - radius + 1); y < Math.min(size, s.y + radius); y++) {
+        for (let x = Math.max(0, s.x - radius + 1); x < Math.min(size, s.x + radius); x++) {
+          if (Math.hypot(x - s.x, y - s.y) < radius && at(x, y) > s.edge) heights[y * size + x] = s.ground;
+        }
+      }
+    }
+    if (!cleared.length) return;
+  }
+}
+
 /** Web Mercator tile coordinates (fractional) of a position in radians. */
 export function mercatorTile(lat: number, lon: number, level: number): [number, number] {
   const n = 2 ** level;
@@ -168,9 +219,28 @@ export class TerrainSource {
       heights[i] = Math.max(0, decodeTerrarium(data[i * 4], data[i * 4 + 1], data[i * 4 + 2]));
     }
     const level = Number(key.split('/')[0]);
+    if (level >= TOWER_LEVELS[0] && level <= TOWER_LEVELS[1]) {
+      const [, tx, ty] = key.split('/').map(Number);
+      await removeTowers(heights, TILE, 2 ** (level - 9), (x, y, h) => this.confirmed(level, tx + (x + 0.5) / TILE, ty + (y + 0.5) / TILE, h));
+    }
     // About 60 m on the ground at every level.
     if (level >= 11) removeSpikes(heights, TILE, 2 ** (level - 11));
     return heights;
+  }
+
+  /** Whether the finest level also has high ground at a position given in tiles of another level. */
+  private async confirmed(level: number, x: number, y: number, height: number): Promise<boolean> {
+    const scale = 2 ** (MAX_SOURCE_LEVEL - level);
+    const tx = Math.floor(x * scale), ty = Math.floor(y * scale);
+    const tile = await this.load(MAX_SOURCE_LEVEL, tx, ty);
+    if (!tile) return false;
+    // About 200 m each way: coarse levels put summits a little off.
+    const px = Math.floor((x * scale - tx) * TILE), py = Math.floor((y * scale - ty) * TILE), reach = 12;
+    let best = 0;
+    for (let j = Math.max(0, py - reach); j <= Math.min(TILE - 1, py + reach); j++) {
+      for (let i = Math.max(0, px - reach); i <= Math.min(TILE - 1, px + reach); i++) best = Math.max(best, tile[j * TILE + i]);
+    }
+    return best > height * 0.6;
   }
 
   /** Returns undefined when busy; Cesium then retries later. */

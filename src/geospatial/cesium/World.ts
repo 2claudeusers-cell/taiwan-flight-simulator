@@ -28,6 +28,8 @@ const EARTH_RADIUS = 6371000;
 /** Radii of curvature of the ellipsoid at Taiwan's latitude (m). */
 const EAST_RADIUS = 6381900, NORTH_RADIUS = 6346500;
 const PHOTO_GAIN = 1.22;
+/** The sky is dark enough for the moon once the sun is 9 degrees below the horizon. */
+const MOONLIGHT = -Math.sin(9 * DEG);
 const COS_LAT = Math.cos(24 * DEG);
 
 /** Owns the globe: terrain, imagery, runways, sky, sun and clouds. */
@@ -160,6 +162,9 @@ export class World {
     Cartesian3.normalize(sun, sun);
     const local = Matrix3.multiplyByVector(Matrix3.transpose(this.rotation, new Matrix3()), sun, new Cartesian3());
     this.sun = [local.x, local.y, local.z];
+    // Cesium paints the unlit side of the moon black, which daylight would hide.
+    const { moon } = this.widget.scene;
+    if (moon) moon.show = local.z < MOONLIGHT;
     this.dark = local.z < Math.sin(6 * DEG) || this.weather.visibility < 8000;
 
     this.place = { lat, lon, alt };

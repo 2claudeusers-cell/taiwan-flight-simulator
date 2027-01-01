@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodeTerrarium, mercatorTile, removeSpikes } from '../geospatial/terrain/TerrainSource';
+import { decodeTerrarium, mercatorTile, removeSpikes, removeTowers } from '../geospatial/terrain/TerrainSource';
 import { AIRPORTS, RUNWAYS, gradeTerrain, offsetPosition, runwayCoords, takeoffPosition, touchesGraded } from '../game/airport/airports';
 import { CameraRig } from '../game/camera/CameraRig';
 import { DEG, quatFromEuler } from '../game/physics/math';
@@ -63,6 +63,25 @@ describe('terrain tiles', () => {
     const same = ridge.slice();
     removeSpikes(ridge, size, 4);
     expect(ridge).toEqual(same);
+  });
+  it('removes false towers several points wide but keeps what the finest level confirms', async () => {
+    const size = 64;
+    const land = (f: (distance: number) => number) => Float32Array.from({ length: size * size }, (_, i) => f(Math.hypot((i % size) - 32, Math.floor(i / size) - 32)));
+    // As found near Yilan: 1640 m on a plain at 11 m.
+    const tower = land((d) => Math.max(11, 1640 - 560 * d));
+    const asked: number[][] = [];
+    await removeTowers(tower, size, 4, async (...place) => asked.push(place) < 0);
+    expect(asked).toEqual([[32, 32, 1640]]);
+    expect(Math.max(...tower)).toBe(11);
+    const islet = land((d) => Math.max(0, 105 - 30 * d));
+    const same = islet.slice();
+    await removeTowers(islet, size, 4, async () => true);
+    expect(islet).toEqual(same);
+    // Wide mountains are not even suspected.
+    const mountain = land((d) => Math.max(0, 1200 - 60 * d));
+    const before = mountain.slice();
+    await removeTowers(mountain, size, 4, async () => false);
+    expect(mountain).toEqual(before);
   });
   it('locates Songshan airport in the tile grid', () => {
     const [x, y] = mercatorTile(25.0697 * DEG, 121.5525 * DEG, 12);
